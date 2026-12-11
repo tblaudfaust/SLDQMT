@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
-import { AlertTriangle, BarChart3, CalendarCheck, ClipboardCheck, ListChecks, ClipboardList, FileText, FolderDown, KeyRound, Lock, LogOut, Settings, Smartphone, Tablet, Users, UsersRound, ScrollText, Database, Map, GraduationCap } from "lucide-react";
+import { AlertTriangle, BarChart3, CalendarCheck, ClipboardCheck, ListChecks, ClipboardList, FileText, FolderDown, KeyRound, Lock, LogOut, Settings, Smartphone, Users, ScrollText, Database, Map, GraduationCap } from "lucide-react";
 import clsx from "clsx";
 import { useAuth } from "../auth/AuthContext";
 import { isMeSite } from "../brand";
@@ -42,22 +42,12 @@ export default function Layout() {
             <div className="text-sm font-semibold leading-tight">Statistics Sierra Leone</div>
           </div>
           <div className="mt-3 text-xs uppercase tracking-wider text-slate-300">SLPHC 2026</div>
-          <div className="text-xl font-bold leading-tight">{isIncidentRole ? "Census Incident Log" : isMeSite || user?.role === "ME" || user?.role === "ME_DISTRICT" || user?.role === "ME_REGIONAL" || user?.role === "ME_DAILY" ? "Monitoring & Evaluation" : "Field Monitor Errors"}</div>
+          <div className="text-xl font-bold leading-tight">{isIncidentRole ? "Census Incident Log" : isMeSite || user?.role === "ME" || user?.role === "ME_DISTRICT" || user?.role === "ME_REGIONAL" || user?.role === "ME_DAILY" ? "Monitoring & Evaluation" : "Data Quality Management"}</div>
         </div>
         <nav className="flex-1 space-y-1 px-2">
-          {can("dashboard.view") && (
-            <>
-              <NavLink to="/" end className={link}><BarChart3 size={16} /> Dashboard</NavLink>
-              <NavLink to="/errors" className={link}><ClipboardList size={16} /> Errors</NavLink>
-              <NavLink to="/monitors" className={link}><Tablet size={16} /> Field Monitors</NavLink>
-              <NavLink to="/teams" className={link}><UsersRound size={16} /> Teams</NavLink>
-              {can("workload.assign") && <NavLink to="/workload" className={link}><Map size={16} /> Workload (SAs)</NavLink>}
-            </>
-          )}
-          {can("reports.export") && <NavLink to="/reports" className={link}><FileText size={16} /> Reports</NavLink>}
           {(can("daily_reports.view") || can("analytics.view")) && (
             <>
-              <div className="px-3 pt-5 pb-1 text-base font-bold text-white">Daily DQM reporting</div>
+              <div className="px-3 pt-1 pb-1 text-base font-bold text-white">Daily DQM reporting</div>
               {can("daily_reports.view") && <NavLink to="/dqm/reports" className={link}><ClipboardCheck size={16} /> Daily reports</NavLink>}
               {can("analytics.view") && <AnalyticsMenu />}
             </>

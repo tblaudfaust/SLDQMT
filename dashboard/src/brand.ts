@@ -14,8 +14,8 @@ export const isAppMode = (() => {
   } catch { return /SLPHCFieldTool/.test(navigator.userAgent); }
 })();
 
-export const siteTitle = isAppMode ? "M&E Field Tool" : isMeSite ? "Monitoring & Evaluation" : "Field Monitor Error Follow-up";
-export const siteSubtitle = isAppMode ? "Sign in with your M&E account" : isMeSite ? "Training evaluations and results" : "Dashboard and reports";
+export const siteTitle = isAppMode ? "M&E Field Tool" : isMeSite ? "Monitoring & Evaluation" : "Data Quality Management";
+export const siteSubtitle = isAppMode ? "Sign in with your M&E account" : isMeSite ? "Training evaluations and results" : "Daily DQM reports and field exit protocol";
 
 if (typeof document !== "undefined" && isAppMode) document.title = "SLPHC M&E Field Tool";
 else if (typeof document !== "undefined" && isMeSite) document.title = "Statistics Sierra Leone · Monitoring & Evaluation";

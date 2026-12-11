@@ -6,7 +6,7 @@ import { ApiError, api, fmt, qs, tokens } from "../../api/client";
 import type { CreatedAccount, District, Named, Officer, OfficerPairOut, Role, User, UserActivity, UserImportResult, UserStats, WorkloadAccountsOut } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import CreatedAccountsCard from "../../components/CreatedAccounts";
-import { useReference } from "../../components/FiltersBar";
+import { useReference } from "../../hooks/useReference";
 import { Card, Empty, ErrorBox, Field, KpiTile, Spinner } from "../../components/ui";
 import UserRightsDialog from "./UserRightsDialog";
 

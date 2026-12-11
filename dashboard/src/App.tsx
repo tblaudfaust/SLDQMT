@@ -5,17 +5,10 @@ import { reloadIfPending } from "./appUpdate";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import Layout from "./components/Layout";
 import FieldLayout from "./components/FieldLayout";
-import { isAppMode } from "./brand";
+import { isAppMode, isMeSite } from "./brand";
 import { Spinner } from "./components/ui";
-import DashboardPage from "./pages/DashboardPage";
-import ErrorDetailPage from "./pages/ErrorDetailPage";
-import ErrorsPage from "./pages/ErrorsPage";
 import LoginPage from "./pages/LoginPage";
-import MonitorsPage from "./pages/MonitorsPage";
-import ReportsPage from "./pages/ReportsPage";
 import ResourcesPage from "./pages/ResourcesPage";
-import TeamsPage from "./pages/TeamsPage";
-import WorkloadPage from "./pages/WorkloadPage";
 import AuditPage from "./pages/admin/AuditPage";
 import DevicesPage from "./pages/admin/DevicesPage";
 import ReferencePage from "./pages/admin/ReferencePage";
@@ -63,10 +56,11 @@ function RequireAuth() {
   return <Outlet />;
 }
 
-/** The first page after sign-in: the error dashboard for most roles, the M&E pages for M&E staff. */
+/** The first page after sign-in: the daily DQM reporting on the data quality site, the M&E pages for M&E staff. */
 function Home() {
   const { can } = useAuth();
-  if (can("dashboard.view")) return <DashboardPage />;
+  if (!isMeSite && can("daily_reports.view")) return <Navigate to="/dqm/reports" replace />;
+  if (!isMeSite && can("exit_checkouts.view")) return <Navigate to="/dqm/exit" replace />;
   if (can("me.view")) return <Navigate to="/me/evaluations" replace />;
   if (can("me_daily.view")) return <Navigate to="/me/daily" replace />;
   if (can("me_fac.view")) return <Navigate to="/me/facilitators" replace />;
@@ -148,12 +142,6 @@ export default function App() {
             <Route element={<RequireAuth />}>
               <Route element={<Layout />}>
                 <Route index element={<Home />} />
-                <Route path="errors" element={<ErrorsPage />} />
-                <Route path="errors/:id" element={<ErrorDetailPage />} />
-                <Route path="monitors" element={<MonitorsPage />} />
-                <Route path="teams" element={<TeamsPage />} />
-                <Route element={<RequirePerm code="workload.assign" />}><Route path="workload" element={<WorkloadPage />} /></Route>
-                <Route path="reports" element={<ReportsPage />} />
                 <Route element={<NotForMe />}><Route path="resources" element={<ResourcesPage />} /></Route>
                 <Route path="dqm/reports" element={<DqmReportsPage />} />
                 <Route path="dqm/reports/:id" element={<DqmReportFormPage />} />
