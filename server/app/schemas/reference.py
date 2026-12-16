@@ -89,6 +89,7 @@ class SupervisorOut(ORMModel):
     team_id: int
     code: str | None = None
     name: str
+    login_id: str | None = None
     phone: str | None = None
     active: bool
 
@@ -98,6 +99,7 @@ class EnumeratorOut(ORMModel):
     team_id: int
     code: str | None = None
     name: str
+    login_id: str | None = None
     phone: str | None = None
     active: bool
 

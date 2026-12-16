@@ -62,6 +62,13 @@ class TeamEa(BaseModel):
     enumerator: str | None = None
 
 
+class TeamStaff(BaseModel):
+    role: StaffRole
+    name: str
+    login_id: str | None = None
+    ea_code: str | None = None  # the enumerator's EA
+
+
 class ItemRow(BaseModel):
     item: str = Field(pattern="^(FINAL_SYNC|NO_UNSYNCED|TABLET|POWER_SIM|ID_LETTER|SD_CARD|PARADATA)$")
     returned: bool | None = None

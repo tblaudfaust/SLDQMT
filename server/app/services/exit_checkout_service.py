@@ -25,6 +25,7 @@ from app.schemas.exit_checkout import (
     ExitSummaryRow,
     ItemRow,
     TeamEa,
+    TeamStaff,
 )
 from app.services import report_service
 from app.services.scope import assigned_team_ids_for, chiefdom_codes_for, district_ids_for, in_chiefdoms
@@ -134,13 +135,29 @@ def _check_team(db: Session, user: User, team_id: int | None, district_id: int) 
         raise HTTPException(403, "You can only check out staff of your own chiefdom")
 
 
-def team_eas(db: Session, user: User, team_id: int) -> list[TeamEa]:
-    """The EAs of one SA, for the tick boxes on the form."""
+def _need_team(db: Session, user: User, team_id: int) -> None:
     t = db.get(Team, team_id)
     scope = district_ids_for(db, user)
     codes = chiefdom_codes_for(user)
     if t is None or (scope is not None and t.district_id not in scope) or (codes is not None and t.code[:5] not in codes):
         raise HTTPException(404, "Team not found in your scope")
+
+
+def team_staff(db: Session, user: User, team_id: int) -> list[TeamStaff]:
+    """The supervisor and the enumerators (primary and support) of one SA, to fill in section A."""
+    _need_team(db, user, team_id)
+    linked = {i: code for i, code in db.execute(select(EnumerationArea.enumerator_id, EnumerationArea.pop_ea_code).where(EnumerationArea.team_id == team_id, EnumerationArea.enumerator_id.is_not(None)))}
+    codes = {c for (c,) in db.execute(select(EnumerationArea.pop_ea_code).where(EnumerationArea.team_id == team_id)) if c}
+    out = [TeamStaff(role=StaffRole.SUPERVISOR, name=s.name, login_id=s.login_id) for s in db.execute(select(Supervisor).where(Supervisor.team_id == team_id, Supervisor.active.is_(True)).order_by(Supervisor.id)).scalars()]
+    for e in db.execute(select(Enumerator).where(Enumerator.team_id == team_id, Enumerator.active.is_(True)).order_by(Enumerator.external_id, Enumerator.id)).scalars():
+        prefix = (e.external_id or "")[:10]  # a post number is the EA code plus 01 (primary) or 02, 03... (support)
+        out.append(TeamStaff(role=StaffRole.ENUMERATOR, name=e.name, login_id=e.login_id, ea_code=prefix if prefix in codes else linked.get(e.id)))
+    return out
+
+
+def team_eas(db: Session, user: User, team_id: int) -> list[TeamEa]:
+    """The EAs of one SA, for the tick boxes on the form."""
+    _need_team(db, user, team_id)
     rows = db.execute(
         select(EnumerationArea, Enumerator.name).outerjoin(Enumerator, Enumerator.id == EnumerationArea.enumerator_id)
         .where(EnumerationArea.team_id == team_id, EnumerationArea.active.is_(True)).order_by(EnumerationArea.code)
@@ -482,7 +499,7 @@ def export_checkout(db: Session, user: User, checkout_id: int) -> report_service
     sheets = [
         report_service.Sheet("A. Field staff details", ["Field", "Value"], [
             ["Name of field staff", o.staff_name], ["Login ID", f(o.login_id)], ["Role", o.role.value.title()], ["Region / District", f"{o.region} / {o.district}"],
-            ["SA / EA code(s)", f(o.sa_ea_codes)], ["Team", f(o.team)], ["Status", o.status.value.replace("_", " ").title()],
+            ["EA code(s)", f(o.sa_ea_codes)], ["Team", f(o.team)], ["Status", o.status.value.replace("_", " ").title()],
         ]),
         *_workload_sheets(o),
         report_service.Sheet("C. Final sync and retrieval", ["Item issued", "Returned", "Condition / remarks", "Final clearance status"], [

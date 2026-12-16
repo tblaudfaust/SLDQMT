@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import audit, diff, has_perm, require_perm, snapshot
 from app.db.session import get_db
 from app.models import CheckoutStatus, ClearanceDecision, StaffRole, User
-from app.schemas.exit_checkout import APPROVALS, CHECKLIST, DECISIONS, ITEMS, CheckoutIn, CheckoutListRow, CheckoutOut, ClearanceIn, DeleteIn, ExitSummary, SignIn, TeamEa
+from app.schemas.exit_checkout import APPROVALS, CHECKLIST, DECISIONS, ITEMS, CheckoutIn, CheckoutListRow, CheckoutOut, ClearanceIn, DeleteIn, ExitSummary, SignIn, TeamEa, TeamStaff
 from app.services import exit_checkout_service as svc
 from app.services import report_service
 
@@ -60,6 +60,11 @@ def list_checkouts(
 @router.get("/teams/{team_id}/eas", response_model=list[TeamEa])
 def team_eas(team_id: int, db: Session = Depends(get_db), user: User = Depends(view)):
     return svc.team_eas(db, user, team_id)
+
+
+@router.get("/teams/{team_id}/staff", response_model=list[TeamStaff])
+def team_staff(team_id: int, db: Session = Depends(get_db), user: User = Depends(view)):
+    return svc.team_staff(db, user, team_id)
 
 
 @router.get("/summary", response_model=ExitSummary)

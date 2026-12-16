@@ -612,15 +612,20 @@ def districts(db: Session = Depends(get_db), user: User = Depends(require_web)):
     return db.execute(q).scalars().all()
 
 
-@router.get("/reference/teams", response_model=list[TeamOut])
-def teams(district_id: int | None = None, db: Session = Depends(get_db), user: User = Depends(require_web)):
-    q = select(Team).order_by(Team.code)
+def _in_area(db: Session, user: User, q):
+    """Keep only the teams (SAs) the signed-in user may see. Staff lists carry names and phones, so they follow the same rule."""
     scope = district_ids_for(db, user)
     if scope is not None:
         q = q.where(Team.district_id.in_(scope))
     assigned = assigned_team_ids_for(db, user)
     if assigned is not None and "dashboard.whole_district" not in permission_service.effective_permissions(db, user):
         q = q.where(Team.id.in_(assigned))  # a district officer picks among their own SAs only
+    return q
+
+
+@router.get("/reference/teams", response_model=list[TeamOut])
+def teams(district_id: int | None = None, db: Session = Depends(get_db), user: User = Depends(require_web)):
+    q = _in_area(db, user, select(Team).order_by(Team.code))
     if district_id:
         q = q.where(Team.district_id == district_id)
     return db.execute(q).scalars().all()
@@ -779,24 +784,24 @@ def assign_workload(body: WorkloadAssignIn, request: Request, db: Session = Depe
 
 
 @router.get("/reference/supervisors", response_model=list[SupervisorOut])
-def supervisors(team_id: int | None = None, db: Session = Depends(get_db), _: User = Depends(require_web)):
-    q = select(Supervisor).order_by(Supervisor.name)
+def supervisors(team_id: int | None = None, db: Session = Depends(get_db), user: User = Depends(require_web)):
+    q = _in_area(db, user, select(Supervisor).join(Team, Team.id == Supervisor.team_id)).order_by(Supervisor.name)
     if team_id:
         q = q.where(Supervisor.team_id == team_id)
     return db.execute(q).scalars().all()
 
 
 @router.get("/reference/enumerators", response_model=list[EnumeratorOut])
-def enumerators(team_id: int | None = None, db: Session = Depends(get_db), _: User = Depends(require_web)):
-    q = select(Enumerator).order_by(Enumerator.name)
+def enumerators(team_id: int | None = None, db: Session = Depends(get_db), user: User = Depends(require_web)):
+    q = _in_area(db, user, select(Enumerator).join(Team, Team.id == Enumerator.team_id)).order_by(Enumerator.name)
     if team_id:
         q = q.where(Enumerator.team_id == team_id)
     return db.execute(q).scalars().all()
 
 
 @router.get("/reference/eas", response_model=list[EAOut])
-def eas(team_id: int | None = None, db: Session = Depends(get_db), _: User = Depends(require_web)):
-    q = select(EnumerationArea).order_by(EnumerationArea.code)
+def eas(team_id: int | None = None, db: Session = Depends(get_db), user: User = Depends(require_web)):
+    q = _in_area(db, user, select(EnumerationArea).join(Team, Team.id == EnumerationArea.team_id)).order_by(EnumerationArea.code)
     if team_id:
         q = q.where(EnumerationArea.team_id == team_id)
     return db.execute(q).scalars().all()

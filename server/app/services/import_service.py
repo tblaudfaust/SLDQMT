@@ -24,6 +24,8 @@ Two inputs are accepted:
    carries it next to the two frame sheets): one row per SA with Field monitor ID
    and DQM ID, stored on the team as monitor_code and dqm_code.
 
+4. The live staff register ("All enumerators" sheet): names, phones and login IDs, see import_staff_register.
+
 Re-running an import updates names in place and never changes ids, so error
 records keep pointing at the right team."""
 
@@ -397,5 +399,112 @@ def _float(v) -> float | None:
         return None
 
 
+# ---- The live staff register (names, phones and login IDs of supervisors and enumerators) ----
+# Headings are not on the first row, and its SA code carries a 4-digit supervisor suffix, so it must never go
+# through the frame import above: people are matched on their post number (external_id) and no geography is touched.
+REGISTER_COLUMNS = {
+    "sa": "SA code", "ea": "EA code", "post": "Post", "login": "Enumerator PHC code", "name": "Enumerator name", "phone": "Enumerator phone",
+    "sup_name": "Supervisor name", "sup_phone": "Supervisor phone", "sup_login": "Supervisor PHC code",
+}
+
+
+def read_staff_register(filename: str, source: bytes | str | Path) -> list[dict[str, str]] | None:
+    """The rows of a staff register workbook, or None when the file is something else."""
+    if not filename.lower().endswith((".xlsx", ".xlsm")):
+        return None
+    wb = load_workbook(io.BytesIO(source) if isinstance(source, bytes) else str(source), read_only=True, data_only=True)
+    try:
+        if "SUPERVISORY_AREA" in wb.sheetnames:
+            return None
+        rows = wb.worksheets[0].iter_rows(values_only=True)  # the first sheet is national; the others repeat it by district
+        wanted = {k: _norm(v) for k, v in REGISTER_COLUMNS.items()}
+        for _, headers in zip(range(10), rows):
+            at = {_norm(h): n for n, h in enumerate(headers) if h}
+            if all(h in at for h in wanted.values()):
+                cols = {k: at[h] for k, h in wanted.items()}
+                out = [{k: str(r[n]).strip() if n < len(r) and r[n] is not None else "" for k, n in cols.items()} for r in rows]
+                return [r for r in out if r["post"] or r["sa"]]
+        return None
+    finally:
+        wb.close()
+
+
+def import_staff_register(db: Session, rows: list[dict[str, str]], dry_run: bool = False) -> ImportResult:
+    supervisors = {s.external_id: s for s in db.execute(select(Supervisor).where(Supervisor.external_id.is_not(None))).scalars()}
+    enumerators = {e.external_id: e for e in db.execute(select(Enumerator).where(Enumerator.external_id.is_not(None))).scalars()}
+    team_of_ea = dict(db.execute(select(EnumerationArea.pop_ea_code, EnumerationArea.team_id).where(EnumerationArea.pop_ea_code.is_not(None), EnumerationArea.active.is_(True))).all())
+    updated = created = 0
+    unknown_sas: set[str] = set()
+    vacant_sas: set[str] = set()
+    unknown_posts: list[str] = []
+    seen_sas: set[str] = set()
+    seen_posts: set[str] = set()
+    logins: dict[str, set[str]] = {}
+
+    def put(person, name: str, phone: str, login: str) -> int:
+        changed = 0
+        for attr, value in (("name", (clean_name(name) or "")[:160]), ("phone", phone), ("login_id", login)):
+            if value and getattr(person, attr) != value:  # a blank in the register never wipes what is stored
+                setattr(person, attr, value)
+                changed = 1
+        return changed
+
+    for r in rows:
+        if r["sa"] and r["sa"] not in seen_sas:
+            seen_sas.add(r["sa"])
+            sup = supervisors.get(r["sa"])
+            if sup is None:
+                unknown_sas.add(r["sa"])
+            elif not r["sup_name"] or r["sup_name"].startswith("("):  # "(no supervisor on register)"
+                vacant_sas.add(r["sa"])
+            else:
+                updated += put(sup, r["sup_name"], r["sup_phone"], r["sup_login"])
+        if not r["post"] or not r["name"]:
+            continue
+        seen_posts.add(r["post"])
+        if r["login"]:
+            logins.setdefault(r["login"], set()).add(r["post"])
+        person = enumerators.get(r["post"])
+        if person is not None:
+            updated += put(person, r["name"], r["phone"], r["login"])
+            continue
+        team_id = team_of_ea.get(r["ea"])
+        if team_id is None:
+            unknown_posts.append(r["post"])
+            continue
+        # a support enumerator: the frame lists only the primary post of each EA
+        person = Enumerator(team_id=team_id, external_id=r["post"], name="")
+        put(person, r["name"], r["phone"], r["login"])
+        db.add(person)
+        enumerators[r["post"]] = person
+        created += 1
+
+    def some(codes) -> str:
+        codes = sorted(codes)
+        return ", ".join(codes[:10]) + (f" and {len(codes) - 10} more" if len(codes) > 10 else "")
+
+    warnings = []
+    if unknown_sas:
+        warnings.append(f"{len(unknown_sas)} SA(s) are not in the system, their supervisors were skipped: {some(unknown_sas)}")
+    if unknown_posts:
+        warnings.append(f"{len(unknown_posts)} enumerator post(s) belong to EAs that are not in the system and were skipped: {some(unknown_posts)}")
+    if vacant_sas:
+        warnings.append(f"{len(vacant_sas)} SA(s) have no supervisor on the register: {some(vacant_sas)}")
+    absent = {p for p, e in enumerators.items() if e.active and p not in seen_posts and len(p) == 12}
+    if absent:
+        warnings.append(f"{len(absent)} enumerator post(s) in the system are not on the register and were left as they are: {some(absent)}")
+    shared = {c for c, posts in logins.items() if len(posts) > 1}
+    if shared:
+        warnings.append(f"{len(shared)} enumerator login ID(s) appear on more than one post: {some(shared)}")
+    if dry_run:
+        db.rollback()
+    else:
+        db.commit()
+    return ImportResult(regions=0, districts=0, teams=0, supervisors=0, enumerators=created, eas=0, updated=updated, rows=len(rows), warnings=warnings, dry_run=dry_run)
+
+
 def import_reference(db: Session, filename: str, source: bytes | str | Path, default_region: str | None = None, dry_run: bool = False) -> ImportResult:
+    register = read_staff_register(filename, source)
+    if register is not None:
+        return import_staff_register(db, register, dry_run=dry_run)
     return _Importer(db, default_region).run(read_rows(filename, source), dry_run=dry_run)

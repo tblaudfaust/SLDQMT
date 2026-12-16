@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import clsx from "clsx";
 import { ApiError, api, download, fmt, fmtDate } from "../../api/client";
-import type { ApprovalRow, Checkout, CheckoutIn, ChecklistRow, ClearanceDecision, District, ExitOptions, EaChecklist, ItemRow, Team, TeamEa } from "../../api/types";
+import type { ApprovalRow, Checkout, CheckoutIn, ChecklistRow, ClearanceDecision, District, ExitOptions, EaChecklist, ItemRow, Team, TeamEa, TeamStaff } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { Card, ErrorBox, Field, Spinner } from "../../components/ui";
 import { CheckoutStatusPill } from "./ExitCheckoutsPage";
@@ -22,7 +22,9 @@ export default function ExitCheckoutFormPage() {
   const [form, setForm] = useState<CheckoutIn>(emptyForm());
   const teams = useQuery({ queryKey: ["ref", "teams", form.district_id], queryFn: () => api.get<Team[]>(`/admin/reference/teams?district_id=${form.district_id}`), enabled: !!form.district_id, staleTime: 300_000 });
   const eas = useQuery({ queryKey: ["exit-team-eas", form.team_id], queryFn: () => api.get<TeamEa[]>(`/exit-checkouts/teams/${form.team_id}/eas`), enabled: !!form.team_id, staleTime: 300_000 });
+  const staff = useQuery({ queryKey: ["exit-team-staff", form.team_id], queryFn: () => api.get<TeamStaff[]>(`/exit-checkouts/teams/${form.team_id}/staff`), enabled: !!form.team_id, staleTime: 300_000 });
   const [openEa, setOpenEa] = useState("");
+  const filled = useRef("");  // the name last filled in from the register
   const [error, setError] = useState<unknown>(null);
   const [comment, setComment] = useState("");
   const [decision, setDecision] = useState<ClearanceDecision | "">("");
@@ -45,6 +47,17 @@ export default function ExitCheckoutFormPage() {
       setForm((f) => (f.approvals.some((a) => a.role === role && a.name) ? f : { ...f, approvals: [...f.approvals.filter((a) => a.role !== role), { role, name: user.full_name, comment: "", signed_on: today }] }));
     }
   }, [isNew, user]);
+
+  // the name and login ID come from the staff register: the team's supervisor, or the enumerator of the first ticked EA.
+  // A name typed by hand (not one of the team's staff) is never replaced.
+  const firstEa = form.ea_checklists[0]?.code;
+  useEffect(() => {
+    if (!isNew || !staff.data) return;
+    const person = staff.data.find((p) => p.role === form.role && (p.role === "SUPERVISOR" || (!!firstEa && p.ea_code === firstEa)));
+    const before = filled.current;
+    filled.current = person?.name ?? "";
+    setForm((f) => (f.staff_name && f.staff_name !== before ? f : { ...f, staff_name: person?.name ?? "", login_id: person?.login_id ?? "" }));
+  }, [isNew, staff.data, form.role, firstEa]);
 
   const c = existing.data;
   const opts = options.data;
@@ -83,6 +96,7 @@ export default function ExitCheckoutFormPage() {
   if (!opts) return <Spinner />;
 
   const upd = (patch: Partial<CheckoutIn>) => setForm((f) => ({ ...f, ...patch }));
+  const people = (form.team_id && staff.data?.filter((p) => p.role === form.role)) || [];
   const ticked = form.ea_checklists;
   // every EA of the team, plus any EA on this check-out that has since left the frame
   const eaRows: TeamEa[] = [...(eas.data ?? []), ...ticked.filter((t) => eas.data && !eas.data.some((e) => e.code === t.code)).map((t) => ({ code: t.code, name: t.name, enumerator: null }))];
@@ -146,7 +160,10 @@ export default function ExitCheckoutFormPage() {
 
       <Card title="A. Field staff details" className="mb-4">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Field label="Name of field staff"><input className="input" disabled={ro} value={form.staff_name} onChange={(e) => upd({ staff_name: e.target.value })} /></Field>
+          <Field label="Name of field staff"><input className="input" list="team-staff" disabled={ro} value={form.staff_name} onChange={(e) => {
+            const person = people.find((p) => p.name === e.target.value);
+            upd({ staff_name: e.target.value, ...(person ? { login_id: person.login_id ?? "" } : {}) });
+          }} /><datalist id="team-staff">{people.map((p, i) => <option key={i} value={p.name}>{[p.ea_code, p.login_id].filter(Boolean).join(" · ")}</option>)}</datalist></Field>
           <Field label="Login ID"><input className="input" disabled={ro} value={form.login_id ?? ""} onChange={(e) => upd({ login_id: e.target.value })} /></Field>
           <Field label="Role"><select className="input" disabled={ro} value={form.role} onChange={(e) => upd({ role: e.target.value as CheckoutIn["role"] })}><option value="ENUMERATOR">Enumerator</option><option value="SUPERVISOR">Supervisor</option></select></Field>
           <Field label="District">
@@ -174,14 +191,14 @@ export default function ExitCheckoutFormPage() {
                   return (
                     <label key={e.code} className={clsx("flex items-start gap-2 rounded-md border p-2 text-sm", t ? "border-navy bg-navy-light" : "border-slate-200 bg-white", !ro && "cursor-pointer")}>
                       <input type="checkbox" className="mt-1" disabled={ro} checked={!!t} onChange={() => (t ? untickEa(t) : tickEas([e.code]))} />
-                      <span><b>{e.code}</b> {e.name}{e.enumerator && <span className="block text-xs text-slate-500">{e.enumerator}</span>}</span>
+                      <span><b>{e.code}</b> {e.name}{staff.data?.filter((p) => p.ea_code === e.code).map((p, i) => <span key={i} className="block text-xs text-slate-500">{[p.name, p.login_id].filter(Boolean).join(" · ")}</span>)}</span>
                     </label>
                   );
                 })}
               </div>
             </div>
           ) : (
-            <div className="md:col-span-3"><Field label="SA / EA code(s)"><input className="input" disabled={ro} value={form.sa_ea_codes ?? ""} onChange={(e) => upd({ sa_ea_codes: e.target.value })} /></Field></div>
+            <div className="md:col-span-3"><Field label="EA code(s)"><input className="input" disabled={ro} value={form.sa_ea_codes ?? ""} onChange={(e) => upd({ sa_ea_codes: e.target.value })} /></Field></div>
           )}
           {eas.error && <div className="col-span-2 md:col-span-4"><ErrorBox error={eas.error} /></div>}
         </div>
