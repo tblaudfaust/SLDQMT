@@ -5,6 +5,7 @@ import clsx from "clsx";
 import { ApiError, api, download, fmt, fmtDate } from "../../api/client";
 import type { ApprovalRow, Checkout, CheckoutIn, ChecklistRow, ClearanceDecision, District, ExitOptions, EaChecklist, ItemRow, Team, TeamEa, TeamStaff } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
+import { TeamPicker } from "../../components/TeamPicker";
 import { Card, ErrorBox, Field, Spinner } from "../../components/ui";
 import { CheckoutStatusPill } from "./ExitCheckoutsPage";
 
@@ -172,12 +173,7 @@ export default function ExitCheckoutFormPage() {
               {districts.data?.filter((d) => !user?.district_ids || user.district_ids.includes(d.id)).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
           </Field>
-          <Field label="Team (supervisory area)">
-            <select className="input" disabled={ro || !form.district_id} value={form.team_id ?? ""} onChange={(e) => changeTeam(e.target.value ? Number(e.target.value) : null)}>
-              <option value="">Not specified</option>
-              {teams.data?.map((t) => <option key={t.id} value={t.id}>{t.code} {t.name}</option>)}
-            </select>
-          </Field>
+          <TeamPicker label="Team (supervisory area)" teams={teams.data ?? []} value={form.team_id} disabled={ro || !form.district_id} onChange={changeTeam} />
           {form.team_id && <OpenIncidentsWarning teamId={form.team_id} />}
           {byEa ? (
             <div className="col-span-2 md:col-span-4">
