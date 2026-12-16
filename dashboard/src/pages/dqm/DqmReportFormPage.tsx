@@ -96,7 +96,7 @@ export default function DqmReportFormPage() {
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <Link to="/dqm/reports" className="text-sm text-navy">← DQM reports</Link>
-          <h1 className="text-2xl font-bold">{isNew ? "New daily report" : `${report?.district} · ${report?.report_date}`} {report && <StatusPill status={report.status} />}</h1>
+          <h1 className="text-2xl font-bold">{isNew ? "New daily report" : `${report?.district}${report?.chiefdom ? ` · ${report.chiefdom}` : ""} · ${report?.report_date}`} {report && <StatusPill status={report.status} />}</h1>
           <p className="text-sm text-slate-500">2026 SLPHC Data Quality Management Daily Reporting Tool. Submitted to the National Data Quality Manager (NDQM).</p>
         </div>
         {!isNew && (

@@ -81,3 +81,43 @@ def test_listing_and_summaries(client, users):  # noqa: F811
     assert [x["label"] for x in n["districts"]] == ["Western Area Rural", "Western Area Urban"]
     for fmt in ("pdf", "xlsx"):
         assert client.get("/api/v1/exit-checkouts/summary/export", params={"level": "national", "format": fmt}, headers=users["national"]).status_code == 200
+
+
+def full(**no):
+    """A complete checklist; full(n3="remark") answers No to item 3 with that remark."""
+    wrong = {int(k[1:]): v for k, v in no.items()}
+    return [{"n": n, "answer": "NO" if n in wrong else "YES", "remarks": wrong.get(n, "")} for n in range(1, 13)]
+
+
+def test_checklist_per_ticked_ea(client, users, geo):  # noqa: F811
+    wau, war = geo["teams"]["WAU-SA01"]["id"], geo["teams"]["WAR-SA01"]["id"]
+    eas = client.get(f"/api/v1/exit-checkouts/teams/{wau}/eas", headers=users["wau"]).json()
+    assert len(eas) == 2 and eas[0]["enumerator"]
+    one, two = (e["code"] for e in eas)
+    assert client.get(f"/api/v1/exit-checkouts/teams/{war}/eas", headers=users["wau"]).status_code == 404
+
+    body = checkout_body(team_id=wau, checklist=[], sa_ea_codes=None, ea_checklists=[{"code": two, "checklist": full(n3="recount")}, {"code": one, "checklist": full()[:11]}])
+    c = client.post("/api/v1/exit-checkouts", json=body, headers=users["wau"])
+    assert c.status_code == 201, c.text
+    c = c.json()
+    assert [e["code"] for e in c["ea_checklists"]] == [one, two] and c["sa_ea_codes"] == f"{one}, {two}"
+    overall = {r["n"]: r for r in c["checklist"]}
+    assert overall[1]["answer"] == "YES" and overall[3] == {"n": 3, "answer": "NO", "remarks": f"{two}: recount"} and overall[12]["answer"] is None
+    r = client.post(f"/api/v1/exit-checkouts/{c['id']}/submit", headers=users["wau"])
+    assert r.status_code == 400 and one in r.json()["detail"] and "12" in r.json()["detail"]
+
+    body["ea_checklists"][1]["checklist"] = full()
+    assert client.put(f"/api/v1/exit-checkouts/{c['id']}", json=body, headers=users["wau"]).status_code == 200
+    assert client.post(f"/api/v1/exit-checkouts/{c['id']}/submit", headers=users["wau"]).status_code == 200
+    assert client.get("/api/v1/exit-checkouts", headers=users["wau"]).json()[0]["checklist_no"] == 1
+    for fmt in ("pdf", "xlsx"):
+        r = client.get(f"/api/v1/exit-checkouts/{c['id']}/export", params={"format": fmt}, headers=users["wau"])
+        assert r.status_code == 200
+    import io
+
+    from openpyxl import load_workbook
+    names = load_workbook(io.BytesIO(r.content)).sheetnames
+    assert sum(n.startswith("B. EA") for n in names) == 2
+
+    for bad in ({"team_id": None}, {"ea_checklists": [{"code": "nope", "checklist": []}]}, {"ea_checklists": [{"code": one}, {"code": one}]}):
+        assert client.post("/api/v1/exit-checkouts", json={**body, **bad}, headers=users["wau"]).status_code == 400

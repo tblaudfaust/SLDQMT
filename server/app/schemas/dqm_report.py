@@ -80,6 +80,8 @@ class DqmReportOut(ORMModel):
     id: int
     district_id: int
     district: str = ""
+    chiefdom_code: str | None = None
+    chiefdom: str | None = None  # name; empty on a whole-district report
     region_id: int | None = None
     region: str = ""
     report_date: date
@@ -118,6 +120,7 @@ class DqmReportListRow(BaseModel):
     id: int
     district_id: int
     district: str
+    chiefdom: str | None = None
     region: str
     report_date: date
     period: ReportPeriod

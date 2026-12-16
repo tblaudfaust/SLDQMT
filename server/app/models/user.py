@@ -51,6 +51,9 @@ class User(TimestampMixin, Base):
     active_until: Mapped[date | None] = mapped_column(Date)
     # Set when an administrator creates the account or resets the password; cleared when the user changes it
     must_change_password: Mapped[bool | None] = mapped_column(Boolean)
+    # From the DQM staff list: National, Regional, District Lead, District Deputy or Zonal, and the post held
+    tier: Mapped[str | None] = mapped_column(String(32), index=True)
+    designation: Mapped[str | None] = mapped_column(String(120))
 
     scopes: Mapped[list["UserScope"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
@@ -59,12 +62,14 @@ class UserScope(Base):
     """A district or a region a user may see. Unscoped roles ignore these rows."""
 
     __tablename__ = "user_scope"
-    __table_args__ = (UniqueConstraint("user_id", "region_id", "district_id", name="uq_user_scope"),)
+    __table_args__ = (UniqueConstraint("user_id", "region_id", "district_id", "chiefdom_code", name="uq_user_scope_area"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True)
     region_id: Mapped[int | None] = mapped_column(ForeignKey("region.id"))
     district_id: Mapped[int | None] = mapped_column(ForeignKey("district.id"))
+    # Narrows a district row to one chiefdom (5-digit code, the start of its SA codes): a Zonal DQM officer
+    chiefdom_code: Mapped[str | None] = mapped_column(String(16))
 
     user: Mapped[User] = relationship(back_populates="scopes")
 

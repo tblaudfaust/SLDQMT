@@ -19,6 +19,8 @@ class RefreshRequest(BaseModel):
 class ScopeOut(ORMModel):
     region_id: int | None = None
     district_id: int | None = None
+    chiefdom_code: str | None = None  # limits the district to one chiefdom (Zonal DQM)
+    chiefdom: str | None = None
 
 
 class UserOut(ORMModel):
@@ -30,6 +32,8 @@ class UserOut(ORMModel):
     active: bool
     last_login_at: datetime | None = None
     staff_code: str | None = None
+    tier: str | None = None
+    designation: str | None = None
     must_change_password: bool | None = False  # choose a new password before doing anything else (empty on old accounts = no)
     active_from: date | None = None
     active_until: date | None = None

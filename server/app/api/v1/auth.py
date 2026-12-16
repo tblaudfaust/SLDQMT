@@ -20,9 +20,14 @@ from app.schemas.admin import ChangePasswordIn
 from app.schemas.auth import LoginRequest, RefreshRequest, ScopeOut, TokenPair, UserOut
 from app.services.permission_service import effective_permissions
 from app.services.reference import current_settings
-from app.services.scope import assigned_district_ids_for, assigned_team_ids_for, district_ids_for
+from app.services.scope import assigned_district_ids_for, assigned_team_ids_for, chiefdom_names, district_ids_for
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+def scopes_out(db: Session, user: User) -> list[ScopeOut]:
+    names = chiefdom_names(db) if any(s.chiefdom_code for s in user.scopes) else {}
+    return [ScopeOut(region_id=s.region_id, district_id=s.district_id, chiefdom_code=s.chiefdom_code, chiefdom=names.get(s.chiefdom_code)) for s in user.scopes]
 
 
 def user_out(db: Session, user: User) -> UserOut:
@@ -31,7 +36,7 @@ def user_out(db: Session, user: User) -> UserOut:
     out.must_change_password = bool(user.must_change_password)
     out.assigned_sas = len(assigned_team_ids_for(db, user) or [])
     out.assigned_district_ids = assigned_district_ids_for(db, user)
-    out.scopes = [ScopeOut(region_id=s.region_id, district_id=s.district_id) for s in user.scopes]
+    out.scopes = scopes_out(db, user)
     out.permissions = sorted(effective_permissions(db, user))
     return out
 

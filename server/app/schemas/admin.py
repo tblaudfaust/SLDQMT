@@ -20,6 +20,9 @@ class UserCreate(BaseModel):
     active_until: date | None = None
     district_ids: list[int] = []
     region_ids: list[int] = []
+    chiefdom_codes: list[str] = []  # 5-digit codes inside the districts: a Zonal DQM sees only these
+    tier: str | None = Field(default=None, max_length=32)
+    designation: str | None = Field(default=None, max_length=120)
 
 
 class UserUpdate(BaseModel):
@@ -33,6 +36,9 @@ class UserUpdate(BaseModel):
     active_until: date | None = None
     district_ids: list[int] | None = None
     region_ids: list[int] | None = None
+    chiefdom_codes: list[str] | None = None  # None keeps the chiefdoms of districts that stay
+    tier: str | None = Field(default=None, max_length=32)
+    designation: str | None = Field(default=None, max_length=120)
 
 
 class UserAdminOut(ORMModel):
@@ -43,6 +49,8 @@ class UserAdminOut(ORMModel):
     role: Role
     active: bool
     staff_code: str | None = None
+    tier: str | None = None
+    designation: str | None = None
     active_from: date | None = None
     active_until: date | None = None
     must_change_password: bool | None = None
@@ -104,6 +112,7 @@ class OfficerPairOut(BaseModel):
 
 class UserImportResult(BaseModel):
     created: int
+    updated: int = 0
     skipped: int
     errors: list[str]
     created_users: list[str]

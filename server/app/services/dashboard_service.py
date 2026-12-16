@@ -32,7 +32,7 @@ from app.schemas.dashboard import (
     TrendPoint,
 )
 from app.services.permission_service import effective_permissions
-from app.services.scope import assigned_team_ids_for, district_ids_for, intersect
+from app.services.scope import assigned_team_ids_for, chiefdom_codes_for, district_ids_for, intersect
 
 
 def _now() -> datetime:
@@ -58,7 +58,7 @@ def base_query(db: Session, user: User, f: Filters, now: datetime | None = None,
     if scope is not None:
         q = q.where(ErrorRecord.district_id.in_(scope))
     assigned = assigned_team_ids_for(db, user)
-    if assigned is not None and (f.own_sas is not False or "dashboard.whole_district" not in effective_permissions(db, user)):
+    if assigned is not None and (f.own_sas is not False or chiefdom_codes_for(user) is not None or "dashboard.whole_district" not in effective_permissions(db, user)):
         # An officer with a workload sees their own SAs; only users allowed to see the whole district may widen the view.
         q = q.where(ErrorRecord.team_id.in_(assigned))
     if f.team_id:

@@ -4,10 +4,10 @@ import json
 from datetime import date, datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.models import CheckoutStatus, ClearanceDecision, District, Enumerator, ExitCheckout, Region, StaffRole, Supervisor, Team, User
+from app.models import CheckoutStatus, ClearanceDecision, District, EnumerationArea, Enumerator, ExitCheckout, Region, StaffRole, Supervisor, Team, User
 from app.models.user import Role
 from app.schemas.exit_checkout import (
     APPROVALS,
@@ -20,14 +20,16 @@ from app.schemas.exit_checkout import (
     CheckoutListRow,
     CheckoutOut,
     ClearanceIn,
+    EaChecklist,
     ExitSummary,
     ExitSummaryRow,
     ItemRow,
+    TeamEa,
 )
 from app.services import report_service
-from app.services.scope import district_ids_for
+from app.services.scope import assigned_team_ids_for, chiefdom_codes_for, district_ids_for, in_chiefdoms
 
-JSON_FIELDS = {"checklist": ChecklistRow, "items": ItemRow, "approvals": ApprovalRow}
+JSON_FIELDS = {"checklist": ChecklistRow, "ea_checklists": EaChecklist, "items": ItemRow, "approvals": ApprovalRow}
 
 
 def _now() -> datetime:
@@ -83,10 +85,27 @@ def resolve_district(db: Session, user: User, requested: int | None) -> int:
     return requested
 
 
+def _visible(db: Session, user: User):
+    """A Zonal officer sees the check-outs of their own chiefdom (by SA, or by the codes typed on the
+    form) and any they wrote; None = no extra limit."""
+    codes = chiefdom_codes_for(user)
+    if codes is None:
+        return None
+    typed = [ExitCheckout.sa_ea_codes.like(f"%{sep}{c}%") for c in codes for sep in (" ", ",", ";", "/")]
+    return or_(
+        ExitCheckout.created_by == user.id,
+        ExitCheckout.team_id.in_(select(Team.id).where(in_chiefdoms(Team.code, codes))),
+        in_chiefdoms(ExitCheckout.sa_ea_codes, codes), *typed,
+    )
+
+
 def get_in_scope(db: Session, user: User, checkout_id: int) -> ExitCheckout:
     r = db.get(ExitCheckout, checkout_id)
     scope = district_ids_for(db, user)
     if r is None or (scope is not None and r.district_id not in scope):
+        raise HTTPException(404, "Check-out not found in your scope")
+    visible = _visible(db, user)
+    if visible is not None and db.execute(select(ExitCheckout.id).where(ExitCheckout.id == r.id, visible)).first() is None:
         raise HTTPException(404, "Check-out not found in your scope")
     return r
 
@@ -104,18 +123,62 @@ def _apply(r: ExitCheckout, body: CheckoutIn, district_id: int) -> None:
     r.district_id = district_id
 
 
-def _check_team(db: Session, team_id: int | None, district_id: int) -> None:
+def _check_team(db: Session, user: User, team_id: int | None, district_id: int) -> None:
     if team_id is None:
         return
     t = db.get(Team, team_id)
     if t is None or t.district_id != district_id:
         raise HTTPException(400, "Team does not belong to this district")
+    codes = chiefdom_codes_for(user)
+    if codes is not None and t.code[:5] not in codes:
+        raise HTTPException(403, "You can only check out staff of your own chiefdom")
+
+
+def team_eas(db: Session, user: User, team_id: int) -> list[TeamEa]:
+    """The EAs of one SA, for the tick boxes on the form."""
+    t = db.get(Team, team_id)
+    scope = district_ids_for(db, user)
+    codes = chiefdom_codes_for(user)
+    if t is None or (scope is not None and t.district_id not in scope) or (codes is not None and t.code[:5] not in codes):
+        raise HTTPException(404, "Team not found in your scope")
+    rows = db.execute(
+        select(EnumerationArea, Enumerator.name).outerjoin(Enumerator, Enumerator.id == EnumerationArea.enumerator_id)
+        .where(EnumerationArea.team_id == team_id, EnumerationArea.active.is_(True)).order_by(EnumerationArea.code)
+    ).all()
+    return [TeamEa(code=ea.pop_ea_code or ea.code, name=ea.name or ea.locality or "", enumerator=enumerator) for ea, enumerator in rows]
+
+
+def _with_eas(db: Session, user: User, body: CheckoutIn, stored: ExitCheckout | None = None) -> CheckoutIn:
+    """Check the ticked EAs against the team and work out the overall checklist from theirs: a requirement
+    is No when any EA says No, Yes when every EA says Yes, and open otherwise."""
+    if not body.ea_checklists:
+        return body
+    if body.team_id is None:
+        raise HTTPException(400, "Choose the team (supervisory area) of the EAs")
+    known = {e.code: e.name for e in team_eas(db, user, body.team_id)}
+    if stored is not None and stored.team_id == body.team_id:  # an EA retired from the frame stays on its check-out
+        known = {e.code: e.name for e in _loads(stored.ea_checklists, EaChecklist)} | known
+    codes = [e.code for e in body.ea_checklists]
+    if len(set(codes)) != len(codes):
+        raise HTTPException(400, "An EA is listed twice")
+    wrong = [c for c in codes if c not in known]
+    if wrong:
+        raise HTTPException(400, f"Not an EA of this team: {', '.join(wrong)}")
+    eas = [e.model_copy(update={"name": known[e.code]}) for e in sorted(body.ea_checklists, key=lambda e: e.code)]
+    overall = []
+    for n, _ in CHECKLIST:
+        rows = [(e.code, next((c for c in e.checklist if c.n == n), None)) for e in eas]
+        answers = [c.answer if c else None for _, c in rows]
+        answer = "NO" if "NO" in answers else "YES" if all(a == "YES" for a in answers) else None
+        overall.append(ChecklistRow(n=n, answer=answer, remarks="; ".join(f"{code}: {c.remarks.strip()}" for code, c in rows if c and c.remarks.strip())))
+    return body.model_copy(update={"ea_checklists": eas, "checklist": overall, "sa_ea_codes": ", ".join(e.code for e in eas)})
 
 
 def create(db: Session, user: User, perms: set[str], body: CheckoutIn) -> ExitCheckout:
     _need(perms, "exit_checkouts.create")
     district_id = resolve_district(db, user, body.district_id)
-    _check_team(db, body.team_id, district_id)
+    _check_team(db, user, body.team_id, district_id)
+    body = _with_eas(db, user, body)
     r = ExitCheckout(created_by=user.id, status=CheckoutStatus.DRAFT, district_id=district_id, staff_name=body.staff_name, role=body.role)
     _apply(r, body, district_id)
     db.add(r)
@@ -135,7 +198,8 @@ def update(db: Session, user: User, perms: set[str], checkout_id: int, body: Che
         raise HTTPException(409, "Countersigned by National DQM; only National DQM can still edit")
     if body.district_id not in (None, r.district_id):
         raise HTTPException(400, "district cannot be changed")
-    _check_team(db, body.team_id, r.district_id)
+    _check_team(db, user, body.team_id, r.district_id)
+    body = _with_eas(db, user, body, r)
     _apply(r, body, r.district_id)
     db.commit()
     db.refresh(r)
@@ -149,6 +213,10 @@ def submit(db: Session, user: User, perms: set[str], checkout_id: int) -> ExitCh
         raise HTTPException(409, "This check-out is deleted")
     if r.status != CheckoutStatus.DRAFT:
         raise HTTPException(409, "Already submitted")
+    for e in _loads(r.ea_checklists, EaChecklist):
+        blank = [n for n, _ in CHECKLIST if not any(c.n == n and c.answer for c in e.checklist)]
+        if blank:
+            raise HTTPException(400, f"EA {e.code}: answer Yes or No for checklist item(s) {', '.join(map(str, blank))} before submitting")
     missing = [n for n, _ in CHECKLIST if not any(c.n == n and c.answer for c in _loads(r.checklist, ChecklistRow))]
     if missing:
         raise HTTPException(400, f"Answer Yes or No for checklist item(s) {', '.join(map(str, missing))} before submitting")
@@ -244,6 +312,9 @@ def _scoped_query(db: Session, user: User, districts: dict, district_id: int | N
     q = select(ExitCheckout)
     if scope is not None:
         q = q.where(ExitCheckout.district_id.in_(scope))
+    visible = _visible(db, user)
+    if visible is not None:
+        q = q.where(visible)
     if district_id:
         q = q.where(ExitCheckout.district_id == district_id)
     if region_id:
@@ -357,7 +428,11 @@ def summary(db: Session, user: User, level: str, district_id: int | None, region
     ids = [d.id for d in in_scope]
     rows = {k: _zero(k, v) for k, v in sorted(units.items(), key=lambda kv: kv[1])}
     per_district = {d.id: _zero(d.id, d.name) for d in sorted(in_scope, key=lambda x: x.name)}
-    for r in db.execute(select(ExitCheckout).where(ExitCheckout.district_id.in_(ids), ExitCheckout.deleted_at.is_(None))).scalars():
+    cq = select(ExitCheckout).where(ExitCheckout.district_id.in_(ids), ExitCheckout.deleted_at.is_(None))
+    visible = _visible(db, user)
+    if visible is not None:
+        cq = cq.where(visible)
+    for r in db.execute(cq).scalars():
         d = districts.get(r.district_id)
         if d is None:
             continue
@@ -368,6 +443,8 @@ def summary(db: Session, user: User, level: str, district_id: int | None, region
     expected = None
     if ids:
         team_ids = [t.id for t in db.execute(select(Team).where(Team.district_id.in_(ids))).scalars()]
+        if chiefdom_codes_for(user) is not None:
+            team_ids = sorted(set(team_ids) & set(assigned_team_ids_for(db, user) or []))
         if team_ids:
             sup = db.execute(select(func.count()).select_from(Supervisor).where(Supervisor.team_id.in_(team_ids), Supervisor.active.is_(True))).scalar_one()
             enum = db.execute(select(func.count()).select_from(Enumerator).where(Enumerator.team_id.in_(team_ids), Enumerator.active.is_(True))).scalar_one()
@@ -381,11 +458,25 @@ def summary(db: Session, user: User, level: str, district_id: int | None, region
 # ---- Export -----------------------------------------------------------------
 
 
+def _workload_sheets(o: CheckoutOut) -> list[report_service.Sheet]:
+    """Section B: one table per ticked EA, or the single table of a check-out without EAs."""
+    headers = ["#", "Clearance requirement", "Yes", "No", "Remarks"]
+
+    def rows(checklist: list[ChecklistRow]) -> list[list]:
+        by = {c.n: c for c in checklist}
+        return [[n, text, "X" if n in by and by[n].answer == "YES" else "", "X" if n in by and by[n].answer == "NO" else "", by[n].remarks if n in by else ""] for n, text in CHECKLIST]
+
+    conduct = ["", "Comment on the integrity, conduct and attitude of the enumerator", "", "", o.enumerator_conduct or ""]
+    if not o.ea_checklists:
+        return [report_service.Sheet("B. Workload completion", headers, rows(o.checklist) + [conduct])]
+    out = [report_service.Sheet(f"B. EA {e.code}", headers, [["", e.name, "", "", ""]] + rows(e.checklist)) for e in o.ea_checklists]
+    return out + [report_service.Sheet("B. Enumerator conduct", headers, [conduct])]
+
+
 def export_checkout(db: Session, user: User, checkout_id: int) -> report_service.Report:
     r = get_in_scope(db, user, checkout_id)
     o = to_out(db, r)
     f = lambda v: "" if v is None else v  # noqa: E731
-    checklist = {c.n: c for c in o.checklist}
     items = {i.item: i for i in o.items}
     approvals = {a.role: a for a in o.approvals}
     sheets = [
@@ -393,9 +484,7 @@ def export_checkout(db: Session, user: User, checkout_id: int) -> report_service
             ["Name of field staff", o.staff_name], ["Login ID", f(o.login_id)], ["Role", o.role.value.title()], ["Region / District", f"{o.region} / {o.district}"],
             ["SA / EA code(s)", f(o.sa_ea_codes)], ["Team", f(o.team)], ["Status", o.status.value.replace("_", " ").title()],
         ]),
-        report_service.Sheet("B. Workload completion", ["#", "Clearance requirement", "Yes", "No", "Remarks"], [
-            [n, text, "X" if checklist.get(n) and checklist[n].answer == "YES" else "", "X" if checklist.get(n) and checklist[n].answer == "NO" else "", checklist[n].remarks if checklist.get(n) else ""] for n, text in CHECKLIST
-        ] + [["", "Comment on the integrity, conduct and attitude of the enumerator", "", "", f(o.enumerator_conduct)]]),
+        *_workload_sheets(o),
         report_service.Sheet("C. Final sync and retrieval", ["Item issued", "Returned", "Condition / remarks", "Final clearance status"], [
             [text, "Yes" if items.get(code) and items[code].returned else ("No" if items.get(code) and items[code].returned is False else ""), items[code].condition if items.get(code) else "", items[code].clearance if items.get(code) else ""] for code, text in ITEMS
         ] + [["Comment on the integrity, conduct and attitude of the supervisor", "", f(o.supervisor_conduct), ""]]),

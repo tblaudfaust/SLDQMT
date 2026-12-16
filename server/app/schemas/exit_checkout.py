@@ -50,6 +50,18 @@ class ChecklistRow(BaseModel):
     remarks: str = ""
 
 
+class EaChecklist(BaseModel):
+    code: str = Field(min_length=1, max_length=32)  # the 10-digit EA code
+    name: str = ""
+    checklist: list[ChecklistRow] = []
+
+
+class TeamEa(BaseModel):
+    code: str
+    name: str = ""
+    enumerator: str | None = None
+
+
 class ItemRow(BaseModel):
     item: str = Field(pattern="^(FINAL_SYNC|NO_UNSYNCED|TABLET|POWER_SIM|ID_LETTER|SD_CARD|PARADATA)$")
     returned: bool | None = None
@@ -72,6 +84,7 @@ class CheckoutIn(BaseModel):
     role: StaffRole
     sa_ea_codes: str | None = None
     checklist: list[ChecklistRow] = []
+    ea_checklists: list[EaChecklist] = []  # one per ticked EA of the team
     enumerator_conduct: str | None = None
     items: list[ItemRow] = []
     supervisor_conduct: str | None = None
@@ -103,6 +116,7 @@ class CheckoutOut(BaseModel):
     role: StaffRole
     sa_ea_codes: str | None
     checklist: list[ChecklistRow] = []
+    ea_checklists: list[EaChecklist] = []
     enumerator_conduct: str | None
     items: list[ItemRow] = []
     supervisor_conduct: str | None

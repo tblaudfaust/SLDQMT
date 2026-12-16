@@ -74,7 +74,7 @@ from app.schemas.reference import (
 )
 from app.services import import_service, permission_service
 from app.services.reference import current_settings
-from app.services.scope import assigned_team_ids_for, district_ids_for
+from app.services.scope import assigned_team_ids_for, chiefdom_codes_for, chiefdom_names, district_ids_for, in_chiefdoms
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -86,22 +86,52 @@ manage_settings = require_perm("settings.manage")
 view_audit = require_perm("audit.view")
 
 
-def _user_out(u: User) -> UserAdminOut:
+def _user_out(u: User, names: dict[str, str] | None = None) -> UserAdminOut:
     out = UserAdminOut.model_validate(u)
-    out.scopes = [ScopeOut(region_id=s.region_id, district_id=s.district_id) for s in u.scopes]
+    out.scopes = [ScopeOut(region_id=s.region_id, district_id=s.district_id, chiefdom_code=s.chiefdom_code, chiefdom=(names or {}).get(s.chiefdom_code)) for s in u.scopes]
     return out
 
 
-def _set_scopes(db: Session, user: User, district_ids: list[int], region_ids: list[int]):
-    user.scopes.clear()
+def _chiefdom_scopes(db: Session, district: District, codes: list[str]) -> list[UserScope]:
+    """Scope rows for chiefdoms of one district; a code that is not on the district's SAs is refused, so
+    a typing mistake can never open the whole district or leave the officer with nothing."""
+    out = []
+    for code in dict.fromkeys(codes):
+        if len(code) != 5 or not code.isdigit() or db.execute(select(Team.id).where(Team.district_id == district.id, in_chiefdoms(Team.code, [code])).limit(1)).first() is None:
+            raise ValueError(f"unknown chiefdom code '{code}' in {district.name}")
+        out.append(UserScope(district_id=district.id, chiefdom_code=code))
+    return out
+
+
+def _set_scopes(db: Session, user: User, district_ids: list[int], region_ids: list[int], chiefdom_codes: list[str] | None = None):
+    if chiefdom_codes is None:  # not mentioned: districts that stay keep their chiefdom limit
+        chiefdom_codes = [s.chiefdom_code for s in user.scopes if s.chiefdom_code and s.district_id in district_ids]
+    new: list[UserScope] = []
+    districts_ = []
     for d in district_ids:
-        if db.get(District, d) is None:
+        district = db.get(District, d)
+        if district is None:
             raise HTTPException(400, f"Unknown district id {d}")
-        user.scopes.append(UserScope(district_id=d))
+        districts_.append(district)
+    left = [c.strip() for c in chiefdom_codes if c.strip()]
+    if left and user.role != Role.DISTRICT_DQM:
+        left = []  # only District DQM accounts can be limited to a chiefdom
+    for district in districts_:
+        mine = [c for c in left if c[:2] == district.code or db.execute(select(Team.id).where(Team.district_id == district.id, in_chiefdoms(Team.code, [c])).limit(1)).first()]
+        left = [c for c in left if c not in mine]
+        try:
+            new += _chiefdom_scopes(db, district, mine) or [UserScope(district_id=district.id)]
+        except ValueError as e:
+            raise HTTPException(400, str(e).capitalize())
+    if left:
+        raise HTTPException(400, f"Chiefdom code not in the chosen district: {', '.join(left)}")
     for r in region_ids:
         if db.get(Region, r) is None:
             raise HTTPException(400, f"Unknown region id {r}")
-        user.scopes.append(UserScope(region_id=r))
+        new.append(UserScope(region_id=r))
+    user.scopes.clear()
+    db.flush()
+    user.scopes.extend(new)
 
 
 # ---- Users -----------------------------------------------------------------
@@ -137,7 +167,8 @@ def list_users(
                     return True
             return False
         users = [u for u in users if in_scope(u)]
-    return [_user_out(u) for u in users]
+    names = chiefdom_names(db)
+    return [_user_out(u, names) for u in users]
 
 
 @router.get("/users/stats", response_model=UserStats)
@@ -159,16 +190,19 @@ def users_template(_: User = Depends(manage_users)):
     from fastapi.responses import PlainTextResponse
 
     body = (
-        "username,password,full_name,phone,role,districts,region\n"
-        "dqm.bo,ChangeMe123,District DQM Bo,+23276000000,DISTRICT_DQM,Bo,\n"
-        "regional.south,ChangeMe123,Regional Officer Southern,,REGIONAL,,Southern\n"
-        "fm.bo.1,ChangeMe123,Field Monitor Bo 1,+23277000000,FIELD_MONITOR,Bo,\n"
+        "username,password,full_name,phone,role,districts,region,chiefdoms,tier,designation\n"
+        "dqm.bo,ChangeMe123,District DQM Bo,+23276000000,DISTRICT_DQM,Bo,,,District Lead,District Lead BO\n"
+        "dqm.bo.badjia,ChangeMe123,Zonal DQM Badjia,,DISTRICT_DQM,Bo,,41101,Zonal,Zonal DQM BO\n"
+        "regional.south,ChangeMe123,Regional Officer Southern,,REGIONAL,,Southern,,Regional,Regional Lead SOUTHERN\n"
+        "fm.bo.1,ChangeMe123,Field Monitor Bo 1,+23277000000,FIELD_MONITOR,Bo,,,,\n"
     )
     return PlainTextResponse(body, media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="users-template.csv"'})
 
 
 @router.post("/users/import", response_model=UserImportResult)
-async def import_users(request: Request, file: UploadFile = File(...), db: Session = Depends(get_db), admin: User = Depends(manage_users)):
+async def import_users(request: Request, file: UploadFile = File(...), update: bool = False, db: Session = Depends(get_db), admin: User = Depends(manage_users)):
+    """Create accounts from a CSV. With update=true, accounts that already exist get the file's name, phone,
+    role, area, tier and designation; their password and their active state are never touched."""
     import csv
     import io
 
@@ -177,14 +211,15 @@ async def import_users(request: Request, file: UploadFile = File(...), db: Sessi
     districts = {d.name.lower(): d for d in db.execute(select(District)).scalars()}
     districts.update({d.code.lower(): d for d in districts.values()})
     regions = {r.name.lower(): r for r in db.execute(select(Region)).scalars()}
-    created, skipped, errors, names = 0, 0, [], []
+    created, updated, skipped, errors, names, changed = 0, 0, 0, [], [], []
     for i, row in enumerate(rows, start=2):
         row = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}
         username = row.get("username", "").lower()
         if not username:
             errors.append(f"Row {i}: username missing")
             continue
-        if db.execute(select(User).where(User.username == username)).scalars().first():
+        existing = db.execute(select(User).where(User.username == username)).scalars().first()
+        if existing is not None and (not update or existing.role == Role.ADMIN):  # an administrator account is never changed by a file
             skipped += 1
             continue
         try:
@@ -202,7 +237,9 @@ async def import_users(request: Request, file: UploadFile = File(...), db: Sessi
         except ValueError:
             errors.append(f"Row {i}: active_from / active_until must be YYYY-MM-DD")
             continue
-        user = User(username=username, password_hash=hash_password(password), full_name=row.get("full_name") or username, phone=row.get("phone") or None, role=role, staff_code=_staff_code(row.get("staff_code")), active_from=active_from, active_until=active_until, must_change_password=True)
+        tier, designation = row.get("tier") or None, row.get("designation") or None
+        scopes: list[UserScope] = []
+        wanted_districts: list[District] = []
         bad = False
         for name in filter(None, (x.strip() for x in row.get("districts", "").replace(";", ",").split(","))):
             d = districts.get(name.lower())
@@ -210,9 +247,24 @@ async def import_users(request: Request, file: UploadFile = File(...), db: Sessi
                 errors.append(f"Row {i}: unknown district '{name}'")
                 bad = True
                 break
-            user.scopes.append(UserScope(district_id=d.id))
+            wanted_districts.append(d)
         if bad:
             continue
+        chiefdoms = [x.strip() for x in row.get("chiefdoms", "").replace(";", ",").split(",") if x.strip()]
+        if (tier or "").lower() == "zonal" and not chiefdoms:
+            errors.append(f"Row {i}: a Zonal officer needs a chiefdom code")
+            continue
+        if chiefdoms:
+            if role != Role.DISTRICT_DQM or len(wanted_districts) != 1:
+                errors.append(f"Row {i}: chiefdoms need the role DISTRICT_DQM and exactly one district")
+                continue
+            try:
+                scopes = _chiefdom_scopes(db, wanted_districts[0], chiefdoms)
+            except ValueError as e:
+                errors.append(f"Row {i}: {e}")
+                continue
+        else:
+            scopes = [UserScope(district_id=d.id) for d in wanted_districts]
         if row.get("region"):
             r = regions.get(row["region"].lower())
             if r is None:
@@ -221,14 +273,30 @@ async def import_users(request: Request, file: UploadFile = File(...), db: Sessi
             # District-level roles are scoped by their district; their region follows from it. A region
             # scope would open the whole region to them, so for those roles the column is informational.
             if role not in (Role.FIELD_MONITOR, Role.DISTRICT_DQM):
-                user.scopes.append(UserScope(region_id=r.id))
+                scopes.append(UserScope(region_id=r.id))
+        if existing is not None:
+            key = lambda xs: sorted((x.region_id or 0, x.district_id or 0, x.chiefdom_code or "") for x in xs)  # noqa: E731
+            new_values = {"full_name": row.get("full_name") or existing.full_name, "phone": row.get("phone") or existing.phone, "role": role, "tier": tier or existing.tier, "designation": designation or existing.designation}
+            if key(existing.scopes) == key(scopes) and all(getattr(existing, k) == v for k, v in new_values.items()):
+                skipped += 1
+                continue
+            for k, v in new_values.items():
+                setattr(existing, k, v)
+            existing.scopes.clear()
+            db.flush()
+            existing.scopes.extend(scopes)
+            updated += 1
+            changed.append(username)
+            continue
+        user = User(username=username, password_hash=hash_password(password), full_name=row.get("full_name") or username, phone=row.get("phone") or None, role=role, staff_code=_staff_code(row.get("staff_code")), tier=tier, designation=designation, active_from=active_from, active_until=active_until, must_change_password=True)
+        user.scopes.extend(scopes)
         db.add(user)
         db.flush()
         created += 1
         names.append(username)
-    audit(db, admin, "user.import", "file", file.filename, {"created": created, "skipped": skipped, "errors": len(errors), "users": names}, request)
+    audit(db, admin, "user.import", "file", file.filename, {"created": created, "updated": updated, "skipped": skipped, "errors": len(errors), "users": names, "changed": changed}, request)
     db.commit()
-    return UserImportResult(created=created, skipped=skipped, errors=errors[:100], created_users=names)
+    return UserImportResult(created=created, updated=updated, skipped=skipped, errors=errors[:100], created_users=names)
 
 
 @router.post("/users/{user_id}/reset-pin", response_model=PinResetOut)
@@ -387,11 +455,11 @@ def create_user(body: UserCreate, request: Request, db: Session = Depends(get_db
     username = body.username.strip().lower()
     if db.execute(select(User).where(User.username == username)).scalars().first():
         raise HTTPException(409, "Username already exists")
-    user = User(username=username, password_hash=hash_password(body.password), full_name=body.full_name, phone=body.phone, role=body.role, staff_code=_staff_code(body.staff_code), active_from=body.active_from, active_until=body.active_until, must_change_password=True)
+    user = User(username=username, password_hash=hash_password(body.password), full_name=body.full_name, phone=body.phone, role=body.role, staff_code=_staff_code(body.staff_code), tier=body.tier, designation=body.designation, active_from=body.active_from, active_until=body.active_until, must_change_password=True)
     db.add(user)
     db.flush()
-    _set_scopes(db, user, body.district_ids, body.region_ids)
-    audit(db, admin, "user.create", "user", user.id, {"username": username, "role": body.role, "district_ids": body.district_ids, "region_ids": body.region_ids}, request)
+    _set_scopes(db, user, body.district_ids, body.region_ids, body.chiefdom_codes)
+    audit(db, admin, "user.create", "user", user.id, {"username": username, "role": body.role, "district_ids": body.district_ids, "region_ids": body.region_ids, "chiefdom_codes": body.chiefdom_codes}, request)
     db.commit()
     db.refresh(user)
     return _user_out(user)
@@ -403,14 +471,14 @@ def update_user(user_id: int, body: UserUpdate, request: Request, db: Session = 
     if user is None:
         raise HTTPException(404, "User not found")
     before = snapshot(user)
-    before_scopes = sorted((s.region_id, s.district_id) for s in user.scopes)
+    before_scopes = sorted((s.region_id or 0, s.district_id or 0, s.chiefdom_code or "") for s in user.scopes)
     for field in ("full_name", "phone", "role", "active"):
         value = getattr(body, field)
         if value is not None:
             setattr(user, field, value)
     if body.staff_code is not None:
         user.staff_code = _staff_code(body.staff_code)
-    for field in ("active_from", "active_until"):
+    for field in ("active_from", "active_until", "tier", "designation"):
         if field in body.model_fields_set:
             setattr(user, field, getattr(body, field))
     if body.password:
@@ -420,8 +488,8 @@ def update_user(user_id: int, body: UserUpdate, request: Request, db: Session = 
         user.failed_logins = 0
         user.locked_until = None
     if body.district_ids is not None or body.region_ids is not None:
-        _set_scopes(db, user, body.district_ids or [], body.region_ids or [])
-    after_scopes = sorted((s.region_id, s.district_id) for s in user.scopes)
+        _set_scopes(db, user, body.district_ids or [], body.region_ids or [], body.chiefdom_codes)
+    after_scopes = sorted((s.region_id or 0, s.district_id or 0, s.chiefdom_code or "") for s in user.scopes)
     changes = diff(before, snapshot(user), ignore=("updated_at", "password_hash", "failed_logins", "locked_until"))
     if body.password:
         changes["password"] = ["***", "reset"]
@@ -565,6 +633,9 @@ def workload(district_id: int | None = None, search: str | None = None, db: Sess
     scope = district_ids_for(db, user)
     if scope is not None:
         q = q.where(Team.district_id.in_(scope))
+    chiefdoms = chiefdom_codes_for(user)
+    if chiefdoms is not None:
+        q = q.where(in_chiefdoms(Team.code, chiefdoms))
     if district_id:
         q = q.where(Team.district_id == district_id)
     if search:

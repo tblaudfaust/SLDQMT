@@ -26,8 +26,8 @@ export const ROLES: { value: Role; label: string; scope: "district" | "region" |
 ];
 const roleLabel = (r: Role) => ROLES.find((x) => x.value === r)?.label ?? r;
 
-interface Form { id?: number; username: string; password: string; full_name: string; phone: string; role: Role; staff_code: string; district_ids: number[]; region_ids: number[]; active: boolean; active_from: string; active_until: string }
-const empty: Form = { username: "", password: "", full_name: "", phone: "", role: "DISTRICT_DQM", staff_code: "", district_ids: [], region_ids: [], active: true, active_from: "", active_until: "" };
+interface Form { id?: number; username: string; password: string; full_name: string; phone: string; role: Role; staff_code: string; district_ids: number[]; region_ids: number[]; chiefdom_codes: string; tier: string; designation: string; active: boolean; active_from: string; active_until: string }
+const empty: Form = { username: "", password: "", full_name: "", phone: "", role: "DISTRICT_DQM", staff_code: "", district_ids: [], region_ids: [], chiefdom_codes: "", tier: "", designation: "", active: true, active_from: "", active_until: "" };
 
 function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
   return (
@@ -61,13 +61,14 @@ export default function UsersPage() {
   const [activityFor, setActivityFor] = useState<User | null>(null);
   const [showImport, setShowImport] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
+  const [importUpdate, setImportUpdate] = useState(false);
   const [importResult, setImportResult] = useState<UserImportResult | null>(null);
   const [error, setError] = useState<unknown>(null);
   const invalidate = () => { qc.invalidateQueries({ queryKey: ["admin", "users"] }); qc.invalidateQueries({ queryKey: ["admin", "user-stats"] }); };
 
   const save = useMutation({
     mutationFn: async (f: Form) => {
-      const body: Record<string, unknown> = { full_name: f.full_name, phone: f.phone || null, role: f.role, staff_code: f.staff_code.trim(), district_ids: f.district_ids, region_ids: f.region_ids, active_from: f.active_from || null, active_until: f.active_until || null };
+      const body: Record<string, unknown> = { full_name: f.full_name, phone: f.phone || null, role: f.role, staff_code: f.staff_code.trim(), district_ids: f.district_ids, region_ids: f.region_ids, chiefdom_codes: f.role === "DISTRICT_DQM" ? f.chiefdom_codes.split(/[\s,;]+/).filter(Boolean) : [], tier: f.tier || null, designation: f.designation || null, active_from: f.active_from || null, active_until: f.active_until || null };
       if (f.id) { body.active = f.active; if (f.password) body.password = f.password; return api.patch(`/admin/users/${f.id}`, body); }
       return api.post("/admin/users", { ...body, username: f.username, password: f.password });
     },
@@ -95,7 +96,7 @@ export default function UsersPage() {
     onError: setError,
   });
   const importUsers = useMutation({
-    mutationFn: async () => { const fd = new FormData(); fd.append("file", importFile!); return api.post<UserImportResult>("/admin/users/import", fd); },
+    mutationFn: async () => { const fd = new FormData(); fd.append("file", importFile!); return api.post<UserImportResult>(`/admin/users/import${importUpdate ? "?update=true" : ""}`, fd); },
     onSuccess: (r) => { setImportResult(r); invalidate(); setError(null); },
     onError: setError,
   });
@@ -105,7 +106,7 @@ export default function UsersPage() {
   const roleScope = (r: Role) => ROLES.find((x) => x.value === r)?.scope ?? "none";
   const districtName = (id: number | null) => districts.data?.find((d) => d.id === id)?.name ?? "";
   const regionName = (id: number | null) => regions.data?.find((d) => d.id === id)?.name ?? "";
-  const scopeText = (u: User) => u.scopes.map((s) => s.district_id ? districtName(s.district_id) : regionName(s.region_id)).join(", ") || (u.role === "NATIONAL_DQM" || u.role === "ADMIN" ? "National" : "none");
+  const scopeText = (u: User) => u.scopes.map((s) => s.chiefdom_code ? `${s.chiefdom ?? "Chiefdom"} (${s.chiefdom_code}), ${districtName(s.district_id)}` : s.district_id ? districtName(s.district_id) : regionName(s.region_id)).join(", ") || (u.role === "NATIONAL_DQM" || u.role === "ADMIN" ? "National" : "none");
   const downloadTemplate = async () => {
     const res = await fetch("/api/v1/admin/users/template.csv", { headers: { Authorization: `Bearer ${tokens.access ?? ""}` } });
     const url = URL.createObjectURL(await res.blob()); const a = document.createElement("a"); a.href = url; a.download = "users-template.csv"; a.click(); URL.revokeObjectURL(url);
@@ -166,7 +167,7 @@ export default function UsersPage() {
                 {users.data.map((u) => (
                   <tr key={u.id} className={clsx(!u.active && "text-slate-400")}>
                     <td className="font-medium">{u.full_name}<div className="text-xs font-normal text-slate-400">{u.username}{u.staff_code ? ` · ${u.staff_code}` : ""}</div></td>
-                    <td>{roleLabel(u.role)}<div className="text-xs text-slate-400">{ROLES.find((r) => r.value === u.role)?.level}</div></td>
+                    <td>{roleLabel(u.role)}<div className="text-xs text-slate-400">{u.designation || u.tier || ROLES.find((r) => r.value === u.role)?.level}</div></td>
                     <td>{scopeText(u)}</td>
                     <td>{u.phone}</td>
                     <td className="whitespace-nowrap">{u.last_login_at ? fmt(u.last_login_at) : <span className="text-amber-800">never</span>}</td>
@@ -177,7 +178,7 @@ export default function UsersPage() {
                       {(u.active_from || u.active_until) && <div className="mt-1 text-xs text-slate-500">{u.active_from ? `from ${u.active_from}` : ""}{u.active_until ? ` until ${u.active_until}` : ""}</div>}
                     </td>
                     <td className="whitespace-nowrap text-sm">
-                      <button className="text-navy" onClick={() => setForm({ id: u.id, username: u.username, password: "", full_name: u.full_name, phone: u.phone ?? "", role: u.role, staff_code: u.staff_code ?? "", district_ids: u.scopes.map((s) => s.district_id).filter((x): x is number => !!x), region_ids: u.scopes.map((s) => s.region_id).filter((x): x is number => !!x), active: u.active, active_from: u.active_from ?? "", active_until: u.active_until ?? "" })}>Edit</button>
+                      <button className="text-navy" onClick={() => setForm({ id: u.id, username: u.username, password: "", full_name: u.full_name, phone: u.phone ?? "", role: u.role, staff_code: u.staff_code ?? "", district_ids: u.scopes.map((s) => s.district_id).filter((x): x is number => !!x), region_ids: u.scopes.map((s) => s.region_id).filter((x): x is number => !!x), chiefdom_codes: u.scopes.map((s) => s.chiefdom_code).filter(Boolean).join(", "), tier: u.tier ?? "", designation: u.designation ?? "", active: u.active, active_from: u.active_from ?? "", active_until: u.active_until ?? "" })}>Edit</button>
                       {can("roles.manage") && <button className="ml-3 text-navy" onClick={() => setRightsFor(u)}>Rights</button>}
                       <button className="ml-3 text-navy" onClick={() => { setResetFor(u); setResetResult(null); setResetPassword(""); }}>Reset password</button>
                       {u.role === "FIELD_MONITOR" && (
@@ -207,7 +208,7 @@ export default function UsersPage() {
               <Field label="Staff code (links the account to its SAs)"><input className="input" placeholder={form.role === "FIELD_MONITOR" ? "FM-Bo-001" : "DQM-Bo-001"} value={form.staff_code} onChange={(e) => setForm({ ...form, staff_code: e.target.value })} /></Field>
             )}
             <Field label="Role (level)">
-              <select className="input" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role, district_ids: [], region_ids: [] })}>
+              <select className="input" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role, district_ids: [], region_ids: [], chiefdom_codes: "" })}>
                 {ROLES.map((r) => <option key={r.value} value={r.value}>{r.label} · {r.level}</option>)}
               </select>
             </Field>
@@ -218,6 +219,16 @@ export default function UsersPage() {
                 </select>
               </Field>
             )}
+            {form.role === "DISTRICT_DQM" && (
+              <Field label="Chiefdom code(s) for a Zonal DQM (blank = whole district)"><input className="input" placeholder="41101" value={form.chiefdom_codes} onChange={(e) => setForm({ ...form, chiefdom_codes: e.target.value })} /></Field>
+            )}
+            <Field label="Tier">
+              <select className="input" value={form.tier} onChange={(e) => setForm({ ...form, tier: e.target.value })}>
+                <option value="">None</option>
+                {["National", "Regional", "District Lead", "District Deputy", "Zonal"].map((t) => <option key={t}>{t}</option>)}
+              </select>
+            </Field>
+            <Field label="Designation"><input className="input" value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })} /></Field>
             {roleScope(form.role) === "region" && (
               <Field label="Region">
                 <select className="input" value={form.region_ids[0] ?? ""} onChange={(e) => setForm({ ...form, region_ids: e.target.value ? [Number(e.target.value)] : [] })}>
@@ -281,15 +292,16 @@ export default function UsersPage() {
 
       {showImport && (
         <Modal title="Import users from CSV" onClose={() => setShowImport(false)}>
-          <p className="mb-2 text-sm text-slate-600">Columns: username, password (blank = generated, shown nowhere: reset it afterwards), full_name, phone, role (FIELD_MONITOR, DISTRICT_DQM, REGIONAL, NATIONAL_DQM, ADMIN), districts (names or codes separated by ;), region (scope for regional staff; informational for Field Monitors and District DQM, who are scoped by their district), staff_code (FM-Bo-001 or DQM-Bo-001; the frame's FM-41-001 is accepted too), active_from and active_until (YYYY-MM-DD, optional). Every imported user must change their password at first sign-in. Existing usernames are skipped.</p>
+          <p className="mb-2 text-sm text-slate-600">Columns: username, password (blank = generated, shown nowhere: reset it afterwards), full_name, phone, role (FIELD_MONITOR, DISTRICT_DQM, REGIONAL, NATIONAL_DQM, ADMIN), districts (names or codes separated by ;), region (scope for regional staff; informational for Field Monitors and District DQM, who are scoped by their district), staff_code (FM-Bo-001 or DQM-Bo-001; the frame's FM-41-001 is accepted too), active_from and active_until (YYYY-MM-DD, optional). Every imported user must change their password at first sign-in. Existing usernames are skipped. Optional: chiefdoms (5-digit codes, limits a DISTRICT_DQM to them), tier, designation.</p>
           <button className="mb-3 text-sm text-navy" onClick={downloadTemplate}>Download template</button>
           <div className="flex flex-wrap items-center gap-3">
             <input type="file" accept=".csv" onChange={(e) => setImportFile(e.target.files?.[0] ?? null)} />
+            <label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={importUpdate} onChange={(e) => setImportUpdate(e.target.checked)} /> Update existing accounts (passwords stay)</label>
             <button className="btn-primary" disabled={!importFile || importUsers.isPending} onClick={() => importUsers.mutate()}>{importUsers.isPending ? "Importing…" : "Import"}</button>
           </div>
           {importResult && (
             <div className="mt-3 text-sm">
-              <p>Created {importResult.created}, skipped {importResult.skipped} existing, {importResult.errors.length} errors.</p>
+              <p>Created {importResult.created}, updated {importResult.updated}, skipped {importResult.skipped} existing, {importResult.errors.length} errors.</p>
               {importResult.errors.length > 0 && <ul className="mt-1 list-disc pl-5 text-red-700">{importResult.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>}
             </div>
           )}

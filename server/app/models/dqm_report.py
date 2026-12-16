@@ -31,6 +31,8 @@ class DqmDailyReport(TimestampMixin, Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     district_id: Mapped[int] = mapped_column(ForeignKey("district.id"), nullable=False, index=True)
+    # The chiefdom of the Zonal DQM officer who wrote it; empty on reports about the whole district
+    chiefdom_code: Mapped[str | None] = mapped_column(String(16), index=True)
     report_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     period: Mapped[ReportPeriod] = mapped_column(Enum(ReportPeriod, name="report_period"), nullable=False)
     day_number: Mapped[int] = mapped_column(Integer, nullable=False)

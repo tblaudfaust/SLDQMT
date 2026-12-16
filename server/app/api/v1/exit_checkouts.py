@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import audit, diff, has_perm, require_perm, snapshot
 from app.db.session import get_db
 from app.models import CheckoutStatus, ClearanceDecision, StaffRole, User
-from app.schemas.exit_checkout import APPROVALS, CHECKLIST, DECISIONS, ITEMS, CheckoutIn, CheckoutListRow, CheckoutOut, ClearanceIn, DeleteIn, ExitSummary, SignIn
+from app.schemas.exit_checkout import APPROVALS, CHECKLIST, DECISIONS, ITEMS, CheckoutIn, CheckoutListRow, CheckoutOut, ClearanceIn, DeleteIn, ExitSummary, SignIn, TeamEa
 from app.services import exit_checkout_service as svc
 from app.services import report_service
 
@@ -55,6 +55,11 @@ def list_checkouts(
     if deleted and not has_perm(request, "exit_checkouts.delete"):
         raise HTTPException(403, "You do not have the right: exit_checkouts.delete")
     return svc.list_checkouts(db, user, district_id, region_id, role, status, decision, search, deleted)
+
+
+@router.get("/teams/{team_id}/eas", response_model=list[TeamEa])
+def team_eas(team_id: int, db: Session = Depends(get_db), user: User = Depends(view)):
+    return svc.team_eas(db, user, team_id)
 
 
 @router.get("/summary", response_model=ExitSummary)

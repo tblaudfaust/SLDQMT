@@ -15,6 +15,7 @@ from app.models import District, DqmDailyReport, Region, ReportStatus, User
 from app.models.user import Role
 from app.schemas.dqm_report import ErrorProfileRow, LessonRow, SystemIssueRow
 from app.services.dqm_report_service import _loads
+from app.services.dqm_report_service import _visible
 from app.services.scope import district_ids_for
 
 
@@ -163,6 +164,9 @@ def analytics(db: Session, user: User, level: str, district_id: int | None, regi
         DqmDailyReport.report_date <= date_to,
         DqmDailyReport.deleted_at.is_(None),
     )
+    visible = _visible(user)
+    if visible is not None:
+        q = q.where(visible)
     reports = db.execute(q).scalars().all()
 
     days = [date_from + timedelta(days=i) for i in range((date_to - date_from).days + 1)]

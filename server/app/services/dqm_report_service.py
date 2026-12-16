@@ -4,7 +4,7 @@ import json
 from datetime import date, datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models import District, DqmDailyReport, Region, ReportStatus, User
@@ -24,7 +24,7 @@ from app.schemas.dqm_report import (
     SystemIssueRow,
 )
 from app.services import report_service
-from app.services.scope import district_ids_for
+from app.services.scope import chiefdom_codes_for, chiefdom_names, district_ids_for
 
 JSON_FIELDS = {
     "error_profile": ErrorProfileRow,
@@ -58,10 +58,19 @@ def to_out(db: Session, r: DqmDailyReport, districts=None, regions=None) -> DqmR
     for field, model in JSON_FIELDS.items():
         data[field] = _loads(getattr(r, field), model)
     data.update(district=d.name if d else "", region_id=reg.id if reg else None, region=reg.name if reg else "")
+    data["chiefdom"] = chiefdom_names(db).get(r.chiefdom_code, r.chiefdom_code) if r.chiefdom_code else None
     return DqmReportOut.model_validate(data)
 
 
 # ---- access -----------------------------------------------------------------
+
+
+def _visible(user: User):
+    """A Zonal officer sees the reports of their own chiefdom (and any they wrote); None = no extra limit."""
+    codes = chiefdom_codes_for(user)
+    if codes is None:
+        return None
+    return or_(DqmDailyReport.created_by == user.id, DqmDailyReport.chiefdom_code.in_(codes))
 
 
 def _need(perms: set[str], code: str) -> None:
@@ -91,6 +100,9 @@ def get_in_scope(db: Session, user: User, report_id: int) -> DqmDailyReport:
     scope = district_ids_for(db, user)
     if r is None or (scope is not None and r.district_id not in scope):
         raise HTTPException(404, "Report not found in your scope")
+    codes = chiefdom_codes_for(user)
+    if codes is not None and r.created_by != user.id and r.chiefdom_code not in codes:
+        raise HTTPException(404, "Report not found in your scope")
     return r
 
 
@@ -119,7 +131,8 @@ def create(db: Session, user: User, perms: set[str], body: DqmReportIn) -> DqmDa
         raise HTTPException(409, f"Your report for this district on {body.report_date} already exists (id {existing.id}). Open that report instead of creating a new one.")
     if body.report_date > date.today():
         raise HTTPException(400, "The report date cannot be in the future")
-    r = DqmDailyReport(district_id=district_id, created_by=user.id, status=ReportStatus.DRAFT)
+    chiefdoms = chiefdom_codes_for(user) or []
+    r = DqmDailyReport(district_id=district_id, created_by=user.id, status=ReportStatus.DRAFT, chiefdom_code=chiefdoms[0] if len(chiefdoms) == 1 else None)
     _apply(r, body)
     if not r.prepared_name:
         r.prepared_name = user.full_name
@@ -233,6 +246,9 @@ def list_reports(
     q = q.where(DqmDailyReport.deleted_at.is_not(None)) if deleted else q.where(DqmDailyReport.deleted_at.is_(None))
     if scope is not None:
         q = q.where(DqmDailyReport.district_id.in_(scope))
+    visible = _visible(user)
+    if visible is not None:
+        q = q.where(visible)
     if district_id:
         q = q.where(DqmDailyReport.district_id == district_id)
     if region_id:
@@ -243,6 +259,7 @@ def list_reports(
         q = q.where(DqmDailyReport.report_date >= date_from)
     if date_to:
         q = q.where(DqmDailyReport.report_date <= date_to)
+    chiefdoms = chiefdom_names(db)
     rows = []
     for r in db.execute(q).scalars():
         d = districts.get(r.district_id)
@@ -250,7 +267,7 @@ def list_reports(
         issues = _loads(r.system_issues, SystemIssueRow)
         rows.append(
             DqmReportListRow(
-                id=r.id, district_id=r.district_id, district=d.name if d else "", region=regions[d.region_id].name if d and d.region_id in regions else "",
+                id=r.id, district_id=r.district_id, district=d.name if d else "", chiefdom=chiefdoms.get(r.chiefdom_code, r.chiefdom_code) if r.chiefdom_code else None, region=regions[d.region_id].name if d and d.region_id in regions else "",
                 report_date=r.report_date, period=r.period, day_number=r.day_number, status=r.status,
                 teams_reviewed=r.teams_reviewed, teams_certified=r.teams_certified, teams_pending=r.teams_pending,
                 reinterviews_received=r.reinterviews_received, reinterviews_certified=r.reinterviews_certified,
@@ -338,6 +355,9 @@ def summary(db: Session, user: User, level: str, region_id: int | None, date_fro
         region_name = regions[region_id].name
 
     q = select(DqmDailyReport).where(DqmDailyReport.district_id.in_([d.id for d in in_scope_districts]), DqmDailyReport.deleted_at.is_(None))
+    visible = _visible(user)
+    if visible is not None:
+        q = q.where(visible)
     if date_from:
         q = q.where(DqmDailyReport.report_date >= date_from)
     if date_to:
@@ -395,7 +415,7 @@ def export_report(db: Session, user: User, report_id: int) -> report_service.Rep
     sheets = [
         report_service.Sheet(
             "Header", ["Field", "Value"],
-            [["District", out.district], ["Region", out.region], ["Period", f"{out.period.value.title()} - Day {out.day_number}"],
+            [["District", out.district], ["Region", out.region], ["Chiefdom", out.chiefdom or "Whole district"], ["Period", f"{out.period.value.title()} - Day {out.day_number}"],
              ["Report date", out.report_date.isoformat()], ["Status", out.status.value], ["Submitted to", "National Data Quality Manager (NDQM)"],
              ["Prepared by", fmt(out.prepared_name)], ["Submitted", report_service._fmt(out.submitted_at)],
              ["Received by", fmt(out.received_name)], ["Received", report_service._fmt(out.received_at)], ["Receiver comment", fmt(out.receiver_comment)]],

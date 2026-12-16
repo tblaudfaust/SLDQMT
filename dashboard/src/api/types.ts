@@ -11,19 +11,21 @@ export interface User {
   last_login_at?: string | null;
   pin_reset_requested_at?: string | null;
   staff_code?: string | null;
+  tier?: string | null;
+  designation?: string | null;
   must_change_password?: boolean | null;
   active_from?: string | null;
   active_until?: string | null;
   assigned_sas?: number;
   assigned_district_ids?: number[]; // the district(s) of the SAs in this officer's workload
   district_ids?: number[] | null;
-  scopes: { region_id: number | null; district_id: number | null }[];
+  scopes: { region_id: number | null; district_id: number | null; chiefdom_code?: string | null; chiefdom?: string | null }[];
   permissions: string[];
 }
 
 export interface UserStats { total: number; active: number; inactive: number; by_role: Record<string, number>; locked: number; never_logged_in: number }
 export interface UserActivity { user: User; devices: Device[]; recent: AuditRow[]; counts: Record<string, number> }
-export interface UserImportResult { created: number; skipped: number; errors: string[]; created_users: string[] }
+export interface UserImportResult { created: number; updated: number; skipped: number; errors: string[]; created_users: string[] }
 export interface PermissionInfo { code: string; group: string; description: string }
 export interface RoleMatrix { roles: Record<string, string[]>; defaults: Record<string, string[]>; permissions: PermissionInfo[] }
 export interface UserPermissions { user_id: number; role: Role; role_codes: string[]; grant: string[]; revoke: string[]; effective: string[] }
@@ -335,6 +337,7 @@ export interface DqmReport extends DqmReportIn {
   id: number;
   district_id: number;
   district: string;
+  chiefdom?: string | null;
   region_id: number | null;
   region: string;
   status: ReportStatus;
@@ -355,6 +358,7 @@ export interface DqmReportListRow {
   id: number;
   district_id: number;
   district: string;
+  chiefdom?: string | null;
   region: string;
   report_date: string;
   period: ReportPeriod;
@@ -428,6 +432,8 @@ export type CheckoutStatus = "DRAFT" | "SUBMITTED" | "NATIONAL_SIGNED" | "CLEARE
 export type ClearanceDecision = "CLEARED_PAYMENT" | "CLEARED_REDEPLOYMENT" | "CONDITIONAL" | "NOT_CLEARED";
 
 export interface ChecklistRow { n: number; answer: "YES" | "NO" | null; remarks: string }
+export interface EaChecklist { code: string; name: string; checklist: ChecklistRow[] }
+export interface TeamEa { code: string; name: string; enumerator: string | null }
 export interface ItemRow { item: string; returned: boolean | null; condition: string; clearance: string }
 export interface ApprovalRow { role: string; name: string; comment: string; signed_on: string | null }
 
@@ -439,6 +445,7 @@ export interface CheckoutIn {
   role: StaffRole;
   sa_ea_codes: string | null;
   checklist: ChecklistRow[];
+  ea_checklists: EaChecklist[];
   enumerator_conduct: string | null;
   items: ItemRow[];
   supervisor_conduct: string | null;

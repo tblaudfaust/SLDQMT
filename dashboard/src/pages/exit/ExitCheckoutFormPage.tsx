@@ -3,12 +3,12 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import clsx from "clsx";
 import { ApiError, api, download, fmt, fmtDate } from "../../api/client";
-import type { ApprovalRow, Checkout, CheckoutIn, ChecklistRow, ClearanceDecision, District, ExitOptions, ItemRow, Team } from "../../api/types";
+import type { ApprovalRow, Checkout, CheckoutIn, ChecklistRow, ClearanceDecision, District, ExitOptions, EaChecklist, ItemRow, Team, TeamEa } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { Card, ErrorBox, Field, Spinner } from "../../components/ui";
 import { CheckoutStatusPill } from "./ExitCheckoutsPage";
 
-const emptyForm = (): CheckoutIn => ({ district_id: null, team_id: null, staff_name: "", login_id: "", role: "ENUMERATOR", sa_ea_codes: "", checklist: [], enumerator_conduct: "", items: [], supervisor_conduct: "", approvals: [] });
+const emptyForm = (): CheckoutIn => ({ district_id: null, team_id: null, staff_name: "", login_id: "", role: "ENUMERATOR", sa_ea_codes: "", checklist: [], ea_checklists: [], enumerator_conduct: "", items: [], supervisor_conduct: "", approvals: [] });
 
 export default function ExitCheckoutFormPage() {
   const { id } = useParams();
@@ -21,6 +21,8 @@ export default function ExitCheckoutFormPage() {
   const existing = useQuery({ queryKey: ["exit-checkout", id], queryFn: () => api.get<Checkout>(`/exit-checkouts/${id}`), enabled: !isNew });
   const [form, setForm] = useState<CheckoutIn>(emptyForm());
   const teams = useQuery({ queryKey: ["ref", "teams", form.district_id], queryFn: () => api.get<Team[]>(`/admin/reference/teams?district_id=${form.district_id}`), enabled: !!form.district_id, staleTime: 300_000 });
+  const eas = useQuery({ queryKey: ["exit-team-eas", form.team_id], queryFn: () => api.get<TeamEa[]>(`/exit-checkouts/teams/${form.team_id}/eas`), enabled: !!form.team_id, staleTime: 300_000 });
+  const [openEa, setOpenEa] = useState("");
   const [error, setError] = useState<unknown>(null);
   const [comment, setComment] = useState("");
   const [decision, setDecision] = useState<ClearanceDecision | "">("");
@@ -31,7 +33,7 @@ export default function ExitCheckoutFormPage() {
   useEffect(() => {
     if (existing.data) {
       const e = existing.data;
-      setForm({ district_id: e.district_id, team_id: e.team_id, staff_name: e.staff_name, login_id: e.login_id, role: e.role, sa_ea_codes: e.sa_ea_codes, checklist: e.checklist, enumerator_conduct: e.enumerator_conduct, items: e.items, supervisor_conduct: e.supervisor_conduct, approvals: e.approvals });
+      setForm({ district_id: e.district_id, team_id: e.team_id, staff_name: e.staff_name, login_id: e.login_id, role: e.role, sa_ea_codes: e.sa_ea_codes, checklist: e.checklist, ea_checklists: e.ea_checklists, enumerator_conduct: e.enumerator_conduct, items: e.items, supervisor_conduct: e.supervisor_conduct, approvals: e.approvals });
     }
   }, [existing.data]);
   useEffect(() => {
@@ -60,7 +62,15 @@ export default function ExitCheckoutFormPage() {
     mutationFn: async (submitAfter: boolean) => {
       const body = { ...form, login_id: form.login_id || null, sa_ea_codes: form.sa_ea_codes || null, enumerator_conduct: form.enumerator_conduct || null, supervisor_conduct: form.supervisor_conduct || null };
       const saved = isNew ? await api.post<Checkout>("/exit-checkouts", body) : await api.put<Checkout>(`/exit-checkouts/${id}`, body);
-      return submitAfter ? api.post<Checkout>(`/exit-checkouts/${saved.id}/submit`) : saved;
+      if (!submitAfter) return saved;
+      try {
+        return await api.post<Checkout>(`/exit-checkouts/${saved.id}/submit`);
+      } catch (e) {
+        // the draft is saved even when it cannot be certified yet: carry on with it, not with a second new one
+        qc.invalidateQueries({ queryKey: ["exit-checkouts"] });
+        if (isNew) nav(`/dqm/exit/${saved.id}`, { replace: true });
+        throw e;
+      }
     },
     onSuccess: (saved) => { qc.invalidateQueries({ queryKey: ["exit-checkouts"] }); qc.invalidateQueries({ queryKey: ["exit-checkout", String(saved.id)] }); setError(null); if (isNew) nav(`/dqm/exit/${saved.id}`, { replace: true }); },
     onError: setError,
@@ -73,8 +83,36 @@ export default function ExitCheckoutFormPage() {
   if (!opts) return <Spinner />;
 
   const upd = (patch: Partial<CheckoutIn>) => setForm((f) => ({ ...f, ...patch }));
-  const check = (n: number): ChecklistRow => form.checklist.find((r) => r.n === n) ?? { n, answer: null, remarks: "" };
-  const setCheck = (n: number, patch: Partial<ChecklistRow>) => upd({ checklist: [...form.checklist.filter((r) => r.n !== n), { ...check(n), ...patch }].sort((a, b) => a.n - b.n) });
+  const ticked = form.ea_checklists;
+  // every EA of the team, plus any EA on this check-out that has since left the frame
+  const eaRows: TeamEa[] = [...(eas.data ?? []), ...ticked.filter((t) => eas.data && !eas.data.some((e) => e.code === t.code)).map((t) => ({ code: t.code, name: t.name, enumerator: null }))];
+  const byEa = !!form.team_id && (ticked.length > 0 || eaRows.length > 0);
+  const current = ticked.find((t) => t.code === openEa) ?? ticked[0];
+  const answered = (t: EaChecklist) => opts.checklist.filter(({ n }) => t.checklist.some((r) => r.n === n && r.answer)).length;
+  const hasWork = (t: EaChecklist) => t.checklist.some((r) => r.answer || r.remarks);
+  const tickEas = (codes: string[]) => {
+    const fresh = eaRows.filter((e) => codes.includes(e.code) && !ticked.some((t) => t.code === e.code));
+    // a check-out started before EAs were ticked: its answers are the starting point for each EA
+    const start = ticked.length ? [] : form.checklist;
+    upd({ ea_checklists: [...ticked, ...fresh.map((e) => ({ code: e.code, name: e.name, checklist: start }))].sort((a, b) => a.code.localeCompare(b.code)) });
+    if (fresh.length === 1) setOpenEa(fresh[0].code);
+  };
+  const untickEa = (t: EaChecklist) => {
+    if (hasWork(t) && !confirm(`Remove EA ${t.code}? Its answers in section B will be cleared.`)) return;
+    const left = ticked.filter((x) => x.code !== t.code);
+    upd({ ea_checklists: left, ...(left.length ? {} : { checklist: [], sa_ea_codes: "" }) });
+  };
+  const changeTeam = (team_id: number | null) => {
+    if (ticked.some(hasWork) && !confirm("Change the team? The answers for the ticked EAs will be cleared.")) return;
+    upd({ team_id, ...(ticked.length ? { ea_checklists: [], checklist: [], sa_ea_codes: "" } : {}) });
+  };
+  const rows = byEa && current ? current.checklist : form.checklist;
+  const check = (n: number): ChecklistRow => rows.find((r) => r.n === n) ?? { n, answer: null, remarks: "" };
+  const setCheck = (n: number, patch: Partial<ChecklistRow>) => {
+    const next = [...rows.filter((r) => r.n !== n), { ...check(n), ...patch }].sort((a, b) => a.n - b.n);
+    if (byEa && current) upd({ ea_checklists: ticked.map((t) => (t.code === current.code ? { ...t, checklist: next } : t)) });
+    else upd({ checklist: next });
+  };
   const item = (code: string): ItemRow => form.items.find((r) => r.item === code) ?? { item: code, returned: null, condition: "", clearance: "" };
   const setItem = (code: string, patch: Partial<ItemRow>) => upd({ items: [...form.items.filter((r) => r.item !== code), { ...item(code), ...patch }] });
   const approval = (role: string): ApprovalRow => form.approvals.find((r) => r.role === role) ?? { role, name: "", comment: "", signed_on: null };
@@ -112,23 +150,55 @@ export default function ExitCheckoutFormPage() {
           <Field label="Login ID"><input className="input" disabled={ro} value={form.login_id ?? ""} onChange={(e) => upd({ login_id: e.target.value })} /></Field>
           <Field label="Role"><select className="input" disabled={ro} value={form.role} onChange={(e) => upd({ role: e.target.value as CheckoutIn["role"] })}><option value="ENUMERATOR">Enumerator</option><option value="SUPERVISOR">Supervisor</option></select></Field>
           <Field label="District">
-            <select className="input" disabled={ro || !isNew || (user?.role === "DISTRICT_DQM" && (user.district_ids?.length ?? 0) <= 1)} value={form.district_id ?? ""} onChange={(e) => upd({ district_id: e.target.value ? Number(e.target.value) : null, team_id: null })}>
+            <select className="input" disabled={ro || !isNew || (user?.role === "DISTRICT_DQM" && (user.district_ids?.length ?? 0) <= 1)} value={form.district_id ?? ""} onChange={(e) => upd({ district_id: e.target.value ? Number(e.target.value) : null, team_id: null, ...(ticked.length ? { ea_checklists: [], checklist: [], sa_ea_codes: "" } : {}) })}>
               <option value="">Select…</option>
               {districts.data?.filter((d) => !user?.district_ids || user.district_ids.includes(d.id)).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
           </Field>
           <Field label="Team (supervisory area)">
-            <select className="input" disabled={ro || !form.district_id} value={form.team_id ?? ""} onChange={(e) => upd({ team_id: e.target.value ? Number(e.target.value) : null })}>
+            <select className="input" disabled={ro || !form.district_id} value={form.team_id ?? ""} onChange={(e) => changeTeam(e.target.value ? Number(e.target.value) : null)}>
               <option value="">Not specified</option>
               {teams.data?.map((t) => <option key={t.id} value={t.id}>{t.code} {t.name}</option>)}
             </select>
           </Field>
           {form.team_id && <OpenIncidentsWarning teamId={form.team_id} />}
-          <div className="md:col-span-3"><Field label="SA / EA code(s)"><input className="input" disabled={ro} value={form.sa_ea_codes ?? ""} onChange={(e) => upd({ sa_ea_codes: e.target.value })} /></Field></div>
+          {byEa ? (
+            <div className="col-span-2 md:col-span-4">
+              <div className="mb-1 flex items-center gap-3">
+                <span className="text-xs font-semibold text-slate-600">EA code(s) · {ticked.length} of {eaRows.length} ticked</span>
+                {!ro && ticked.length < eaRows.length && <button type="button" className="text-xs text-navy" onClick={() => tickEas(eaRows.map((e) => e.code))}>Tick all</button>}
+              </div>
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                {eaRows.map((e) => {
+                  const t = ticked.find((x) => x.code === e.code);
+                  return (
+                    <label key={e.code} className={clsx("flex items-start gap-2 rounded-md border p-2 text-sm", t ? "border-navy bg-navy-light" : "border-slate-200 bg-white", !ro && "cursor-pointer")}>
+                      <input type="checkbox" className="mt-1" disabled={ro} checked={!!t} onChange={() => (t ? untickEa(t) : tickEas([e.code]))} />
+                      <span><b>{e.code}</b> {e.name}{e.enumerator && <span className="block text-xs text-slate-500">{e.enumerator}</span>}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="md:col-span-3"><Field label="SA / EA code(s)"><input className="input" disabled={ro} value={form.sa_ea_codes ?? ""} onChange={(e) => upd({ sa_ea_codes: e.target.value })} /></Field></div>
+          )}
+          {eas.error && <div className="col-span-2 md:col-span-4"><ErrorBox error={eas.error} /></div>}
         </div>
       </Card>
 
       <Card title="B. Workload completion and data validation" className="mb-4">
+        {byEa && ticked.length > 0 && (
+          <div className="mb-3 flex flex-wrap gap-2">
+            {ticked.map((t) => (
+              <button key={t.code} type="button" onClick={() => setOpenEa(t.code)} className={clsx("rounded-md border px-3 py-1.5 text-sm font-semibold", t.code === current?.code ? "border-navy bg-navy text-white" : "border-slate-300 bg-white text-slate-700")}>
+                EA {t.code} <span className={clsx("ml-1 text-xs", t.code !== current?.code && (answered(t) === opts.checklist.length ? "text-green-700" : "text-amber-800"))}>{answered(t)}/{opts.checklist.length}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {byEa && current && <p className="mb-2 text-sm"><b>EA {current.code}</b> {current.name}</p>}
+        {byEa && !current && !form.checklist.length ? <p className="text-sm text-slate-500">Tick the EA code(s) in section A.</p> : (
         <table className="table">
           <thead><tr><th className="w-8">#</th><th>Clearance requirement</th><th className="w-28">Yes / No</th><th>Remarks</th></tr></thead>
           <tbody>
@@ -141,6 +211,7 @@ export default function ExitCheckoutFormPage() {
             ))}
           </tbody>
         </table>
+        )}
         <div className="mt-3"><Field label="Comment on the integrity, conduct and attitude of the enumerator"><textarea className="input" rows={2} disabled={ro} value={form.enumerator_conduct ?? ""} onChange={(e) => upd({ enumerator_conduct: e.target.value })} /></Field></div>
       </Card>
 

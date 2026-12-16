@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from openpyxl import load_workbook
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core import incidents as spec
@@ -43,7 +43,7 @@ from app.schemas.incident import (
 )
 from app.services import report_service
 from app.services.reference import current_settings
-from app.services.scope import district_ids_for
+from app.services.scope import chiefdom_codes_for, district_ids_for, in_chiefdoms
 
 
 def _now() -> datetime:
@@ -222,6 +222,9 @@ def get(db: Session, user: User, incident_id: int) -> Incident:
     scope = district_ids_for(db, user)
     if scope is not None and inc.district_id not in scope:
         raise HTTPException(403, "This incident is outside your district")
+    visible = _in_chiefdom(user)
+    if visible is not None and db.execute(select(Incident.id).where(Incident.id == inc.id, visible)).first() is None:
+        raise HTTPException(403, "This incident is outside your chiefdom")
     return inc
 
 
@@ -376,11 +379,22 @@ def to_out(inc: Incident, names: Names, with_updates: bool = False) -> IncidentO
     )
 
 
+def _in_chiefdom(user: User):
+    """A Zonal officer's chiefdom limit on incidents (by SA or EA, or reported by them); None = no extra limit."""
+    codes = chiefdom_codes_for(user)
+    if codes is None:
+        return None
+    return or_(Incident.reported_by == user.id, in_chiefdoms(Incident.ea_code, codes), Incident.team_id.in_(select(Team.id).where(in_chiefdoms(Team.code, codes))))
+
+
 def _query(db: Session, user: User, f: dict):
     q = select(Incident).where(Incident.deleted.is_(False))
     scope = district_ids_for(db, user)
     if scope is not None:
         q = q.where(Incident.district_id.in_(scope))
+    visible = _in_chiefdom(user)
+    if visible is not None:
+        q = q.where(visible)
     if f.get("district_id"):
         q = q.where(Incident.district_id == f["district_id"])
     if f.get("region_id"):
@@ -545,6 +559,9 @@ def sa_codes(db: Session, user: User) -> list[SaCodeOut]:
     q = select(IncidentSaCode).order_by(IncidentSaCode.sa_code)
     if scope is not None:
         q = q.where(IncidentSaCode.district_id.in_(scope))
+    codes = chiefdom_codes_for(user)
+    if codes is not None:
+        q = q.where(in_chiefdoms(IncidentSaCode.sa_code, codes))
     rows = db.execute(q).scalars().all()
     districts = {d.id: d.name for d in db.execute(select(District)).scalars()}
     teams = {t.id: t.code for t in db.execute(select(Team).where(Team.id.in_({r.team_id for r in rows if r.team_id}))).scalars()} if any(r.team_id for r in rows) else {}

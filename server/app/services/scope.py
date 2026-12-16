@@ -1,6 +1,6 @@
 """Row-level scoping: which districts a user may see."""
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models import District, Team, User, UserScope
@@ -59,12 +59,37 @@ def _workload_column(user: User):
 
 
 def assigned_team_ids_for(db: Session, user: User) -> list[int] | None:
-    """The SAs this officer is responsible for: teams whose monitor_code (Field Monitor) or
+    """The SAs this officer is responsible for: the SAs of a Zonal officer's chiefdom, or teams whose monitor_code (Field Monitor) or
     dqm_code (District DQM) equals the account's staff code. None when the account has no
     staff code, or no SA carries it yet, so the district scope applies instead."""
+    chiefdoms = chiefdom_codes_for(user)
     column = _workload_column(user)
+    if chiefdoms is not None:
+        own = db.execute(select(Team.id).where(Team.active.is_(True), in_chiefdoms(Team.code, chiefdoms))).scalars().all()
+        return sorted(own)
     if column is None:
         return None
     ids = db.execute(select(Team.id).where(column == user.staff_code, Team.active.is_(True))).scalars().all()
     return sorted(ids) or None
 
+
+def chiefdom_codes_for(user: User) -> list[str] | None:
+    """The chiefdoms a Zonal DQM officer is limited to. None means no chiefdom limit (the district,
+    region or national scope applies on its own)."""
+    if user.role in UNSCOPED_ROLES:
+        return None
+    codes = {s.chiefdom_code for s in user.scopes if s.chiefdom_code}
+    return sorted(codes) or None
+
+
+def in_chiefdoms(column, codes: list[str]):
+    """SA and EA codes start with the 5-digit chiefdom code."""
+    return or_(*[column.like(f"{c}%") for c in codes])
+
+
+def chiefdom_names(db: Session) -> dict[str, str]:
+    """Chiefdom code -> name, from the SAs of the frame."""
+    out: dict[str, str] = {}
+    for code, name in db.execute(select(Team.code, Team.chiefdom).where(Team.chiefdom.is_not(None))):
+        out.setdefault(code[:5], name)
+    return out

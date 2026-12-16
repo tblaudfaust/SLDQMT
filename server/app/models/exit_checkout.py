@@ -46,6 +46,9 @@ class ExitCheckout(TimestampMixin, Base):
 
     # B. Workload completion and data validation: 12 rows as JSON [{n, answer, remarks}]
     checklist: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    # The same 12 rows for each EA ticked on the form: [{code, name, checklist}]. When present, `checklist`
+    # and sa_ea_codes are worked out from it, so lists and summaries read one place.
+    ea_checklists: Mapped[str | None] = mapped_column(Text)
     enumerator_conduct: Mapped[str | None] = mapped_column(Text)
 
     # C. Supervisor final sync and retrieval: JSON [{item, returned, condition, clearance}]
