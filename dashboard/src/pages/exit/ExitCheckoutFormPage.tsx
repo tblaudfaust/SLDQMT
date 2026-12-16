@@ -9,7 +9,7 @@ import { TeamPicker } from "../../components/TeamPicker";
 import { Card, ErrorBox, Field, Spinner } from "../../components/ui";
 import { CheckoutStatusPill } from "./ExitCheckoutsPage";
 
-const emptyForm = (): CheckoutIn => ({ district_id: null, team_id: null, staff_name: "", login_id: "", role: "ENUMERATOR", sa_ea_codes: "", checklist: [], ea_checklists: [], enumerator_conduct: "", items: [], supervisor_conduct: "", approvals: [] });
+const emptyForm = (): CheckoutIn => ({ district_id: null, team_id: null, staff_name: "", login_id: "", role: "SUPERVISOR", sa_ea_codes: "", checklist: [], ea_checklists: [], enumerator_conduct: "", items: [], supervisor_conduct: "", approvals: [] });
 
 export default function ExitCheckoutFormPage() {
   const { id } = useParams();
@@ -49,16 +49,15 @@ export default function ExitCheckoutFormPage() {
     }
   }, [isNew, user]);
 
-  // the name and login ID come from the staff register: the team's supervisor, or the enumerator of the first ticked EA.
+  // only supervisors are checked out; the name and login ID of the team's supervisor come from the staff register.
   // A name typed by hand (not one of the team's staff) is never replaced.
-  const firstEa = form.ea_checklists[0]?.code;
   useEffect(() => {
     if (!isNew || !staff.data) return;
-    const person = staff.data.find((p) => p.role === form.role && (p.role === "SUPERVISOR" || (!!firstEa && p.ea_code === firstEa)));
+    const person = staff.data.find((p) => p.role === "SUPERVISOR");
     const before = filled.current;
     filled.current = person?.name ?? "";
     setForm((f) => (f.staff_name && f.staff_name !== before ? f : { ...f, staff_name: person?.name ?? "", login_id: person?.login_id ?? "" }));
-  }, [isNew, staff.data, form.role, firstEa]);
+  }, [isNew, staff.data]);
 
   const c = existing.data;
   const opts = options.data;
@@ -163,7 +162,7 @@ export default function ExitCheckoutFormPage() {
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <TeamPicker label="Team (supervisory area)" teams={teams.data ?? []} value={form.team_id} disabled={ro || !form.district_id} onChange={changeTeam} />
           <Field label="Login ID"><input className="input" disabled={ro} value={form.login_id ?? ""} onChange={(e) => upd({ login_id: e.target.value })} /></Field>
-          <Field label="Role"><select className="input" disabled={ro} value={form.role} onChange={(e) => upd({ role: e.target.value as CheckoutIn["role"] })}><option value="ENUMERATOR">Enumerator</option><option value="SUPERVISOR">Supervisor</option></select></Field>
+          <Field label="Role"><select className="input" disabled={ro} value={form.role} onChange={(e) => upd({ role: e.target.value as CheckoutIn["role"] })}>{c?.role === "ENUMERATOR" && <option value="ENUMERATOR">Enumerator</option>}<option value="SUPERVISOR">Supervisor</option></select></Field>
           <Field label="District">
             <select className="input" disabled={ro || !isNew || (user?.role === "DISTRICT_DQM" && (user.district_ids?.length ?? 0) <= 1)} value={form.district_id ?? ""} onChange={(e) => upd({ district_id: e.target.value ? Number(e.target.value) : null, team_id: null, ...(ticked.length ? { ea_checklists: [], checklist: [], sa_ea_codes: "" } : {}) })}>
               <option value="">Select…</option>
