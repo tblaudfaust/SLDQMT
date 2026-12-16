@@ -498,7 +498,7 @@ def export_checkout(db: Session, user: User, checkout_id: int) -> report_service
     approvals = {a.role: a for a in o.approvals}
     sheets = [
         report_service.Sheet("A. Field staff details", ["Field", "Value"], [
-            ["Name of field staff", o.staff_name], ["Login ID", f(o.login_id)], ["Role", o.role.value.title()], ["Region / District", f"{o.region} / {o.district}"],
+            [f"Name of {o.role.value.lower()}", o.staff_name], ["Login ID", f(o.login_id)], ["Role", o.role.value.title()], ["Region / District", f"{o.region} / {o.district}"],
             ["EA code(s)", f(o.sa_ea_codes)], ["Team", f(o.team)], ["Status", o.status.value.replace("_", " ").title()],
         ]),
         *_workload_sheets(o),

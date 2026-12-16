@@ -169,7 +169,7 @@ export default function ExitCheckoutFormPage() {
               {districts.data?.filter((d) => !user?.district_ids || user.district_ids.includes(d.id)).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
           </Field>
-          <Field label="Name of field staff"><input className="input" list="team-staff" disabled={ro} value={form.staff_name} onChange={(e) => {
+          <Field label={form.role === "ENUMERATOR" ? "Name of enumerator" : "Name of supervisor"}><input className="input" list="team-staff" disabled={ro} value={form.staff_name} onChange={(e) => {
             const person = people.find((p) => p.name === e.target.value);
             upd({ staff_name: e.target.value, ...(person ? { login_id: person.login_id ?? "" } : {}) });
           }} /><datalist id="team-staff">{people.map((p, i) => <option key={i} value={p.name}>{[p.ea_code, p.login_id].filter(Boolean).join(" · ")}</option>)}</datalist></Field>
@@ -177,7 +177,7 @@ export default function ExitCheckoutFormPage() {
           {byEa ? (
             <div className="col-span-2 md:col-span-4">
               <div className="mb-1 flex items-center gap-3">
-                <span className="text-xs font-semibold text-slate-600">EA code(s) · {ticked.length} of {eaRows.length} ticked</span>
+                <span className="text-xs font-semibold text-slate-600">Enumerators Names and EA code(s) · {ticked.length} of {eaRows.length} ticked</span>
                 {!ro && ticked.length < eaRows.length && <button type="button" className="text-xs text-navy" onClick={() => tickEas(eaRows.map((e) => e.code))}>Tick all</button>}
               </div>
               <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
@@ -193,7 +193,7 @@ export default function ExitCheckoutFormPage() {
               </div>
             </div>
           ) : (
-            <div className="md:col-span-3"><Field label="EA code(s)"><input className="input" disabled={ro} value={form.sa_ea_codes ?? ""} onChange={(e) => upd({ sa_ea_codes: e.target.value })} /></Field></div>
+            <div className="md:col-span-3"><Field label="Enumerators Names and EA code(s)"><input className="input" disabled={ro} value={form.sa_ea_codes ?? ""} onChange={(e) => upd({ sa_ea_codes: e.target.value })} /></Field></div>
           )}
           {eas.error && <div className="col-span-2 md:col-span-4"><ErrorBox error={eas.error} /></div>}
         </div>
