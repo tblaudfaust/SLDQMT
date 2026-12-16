@@ -29,12 +29,21 @@ ITEMS = [
     ("PARADATA", "Paradata sync status and backup census data"),
 ]
 
+# The steps in order: the Zonal officer certifies, the District DQM and the Deputy confirm (either may be first),
+# the Regional DQM confirms last.
 APPROVALS = [
-    ("DISTRICT_DQM", "District Data Quality Manager (SA)"),
+    ("ZONAL_DQM", "Zonal Data Quality Manager"),
+    ("DISTRICT_DQM", "District DQM (1)"),
+    ("DEPUTY_DQM", "Deputy Data Quality Manager (2)"),
+    ("REGIONAL_DQM", "Regional Data Quality Manager"),
+]
+# Rows typed on check-outs from before the four steps; shown only where they carry a name.
+OLD_APPROVALS = [
     ("NATIONAL_DQM", "National Data Quality Manager"),
     ("DISTRICT_FC", "District Field Coordinator"),
     ("NATIONAL_FC", "National Field Coordinator"),
 ]
+RECIPIENTS = ["District Statistician (DS)", "National Data Quality Manager", "National Field Coordinator"]
 
 DECISIONS = {
     "CLEARED_PAYMENT": "Cleared for final payment / contract closure",
@@ -77,10 +86,11 @@ class ItemRow(BaseModel):
 
 
 class ApprovalRow(BaseModel):
-    role: str = Field(pattern="^(DISTRICT_DQM|NATIONAL_DQM|DISTRICT_FC|NATIONAL_FC)$")
+    role: str = Field(pattern="^(ZONAL_DQM|DISTRICT_DQM|DEPUTY_DQM|REGIONAL_DQM|NATIONAL_DQM|DISTRICT_FC|NATIONAL_FC)$")
     name: str = ""
     comment: str = ""
     signed_on: date | None = None
+    signed_by: int | None = None  # the account that signed; never taken from the form
 
 
 class CheckoutIn(BaseModel):
@@ -95,7 +105,7 @@ class CheckoutIn(BaseModel):
     enumerator_conduct: str | None = None
     items: list[ItemRow] = []
     supervisor_conduct: str | None = None
-    approvals: list[ApprovalRow] = []
+    approvals: list[ApprovalRow] = []  # only the Zonal comment is read; the rest comes from who signs
 
 
 class ClearanceIn(BaseModel):
@@ -134,6 +144,13 @@ class CheckoutOut(BaseModel):
     national_signed_name: str | None
     national_signed_at: datetime | None
     national_comment: str | None
+    approved_at: datetime | None
+    returned_name: str | None
+    returned_at: datetime | None
+    return_reason: str | None
+    waiting_for: list[str] = []  # the steps that can sign now
+    can_confirm: bool = False  # the reader's own step is one of them
+    can_return: bool = False
     decision: ClearanceDecision | None
     outstanding_issues: str | None
     deadline: date | None
@@ -157,6 +174,9 @@ class CheckoutListRow(BaseModel):
     status: CheckoutStatus
     checklist_no: int
     items_missing: int
+    waiting_for: list[str] = []
+    my_turn: bool = False
+    returned: bool = False
     decision: ClearanceDecision | None
     deadline: date | None
     submitted_at: datetime | None

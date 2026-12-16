@@ -1,5 +1,8 @@
 from datetime import date, timedelta
 
+import pytest
+
+from tests.conftest import auth, login
 from tests.test_dqm_reports import users  # noqa: F401  (fixture re-use)
 
 
@@ -21,42 +24,140 @@ def checkout_body(**over):
     return body
 
 
-def test_workflow_district_submit_national_sign_clearance(client, users):  # noqa: F811
-    r = client.post("/api/v1/exit-checkouts", json=checkout_body(), headers=users["wau"])
-    assert r.status_code == 201, r.text
-    c = r.json()
+OWN = "My-own-456"
+
+
+@pytest.fixture
+def chain(client, admin, users):  # noqa: F811
+    """Signed-in staff of every step of Western Area Urban, the neighbours, and the readers of approved check-outs."""
+    people = {
+        "zonal": ("DISTRICT_DQM", "WAU", "", "Zonal"), "lead": ("DISTRICT_DQM", "WAU", "", "District Lead"), "deputy": ("DISTRICT_DQM", "WAU", "", "District Deputy"),
+        "other_lead": ("DISTRICT_DQM", "WAR", "", "District Lead"), "region": ("REGIONAL", "", "Western", "Regional"),
+        "ds": ("DISTRICT_STATISTICIAN", "WAU", "", ""), "other_ds": ("DISTRICT_STATISTICIAN", "WAR", "", ""), "nfc": ("NATIONAL_FC", "", "", ""),
+    }
+    text = "username,password,full_name,role,districts,region,tier\n" + "".join(
+        f"{n},Password123,Name of {n},{role},{d},{reg},{t}\n" for n, (role, d, reg, t) in people.items() if t != "Zonal"
+    )
+    r = client.post("/api/v1/admin/users/import", files={"file": ("u.csv", text, "text/csv")}, headers=admin)
+    assert r.status_code == 200 and r.json()["errors"] == [], r.text
+    out = {"zonal": users["wau"], "national": users["national"], "admin": admin}
+    for n in people.keys() - {"zonal"}:
+        out[n] = auth(login(client, n, "Password123")["access_token"])
+        assert client.post("/api/v1/auth/change-password", json={"current_password": "Password123", "new_password": OWN}, headers=out[n]).status_code == 204
+    return out
+
+
+def post(client, h, cid, what, **body):
+    return client.post(f"/api/v1/exit-checkouts/{cid}/{what}", json=body, headers=h)
+
+
+def approve(client, chain, cid):
+    assert post(client, chain["zonal"], cid, "submit").status_code == 200
+    for who in ("lead", "deputy", "region"):
+        r = post(client, chain[who], cid, "confirm")
+        assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_four_steps_then_the_report_reaches_its_readers(client, chain, users):  # noqa: F811
+    c = client.post("/api/v1/exit-checkouts", json=checkout_body(approvals=[{"role": "ZONAL_DQM", "name": "Somebody else", "comment": "All done"}, {"role": "DISTRICT_DQM", "name": "Forged", "signed_by": 1}]), headers=chain["zonal"])
+    assert c.status_code == 201, c.text
+    c = c.json()
+    cid = c["id"]
     assert c["district_id"] == users["wau_id"] and c["status"] == "DRAFT" and len(c["checklist"]) == 12
-    # Other district refused
-    assert client.post("/api/v1/exit-checkouts", json=checkout_body(district_id=users["war_id"]), headers=users["wau"]).status_code == 403
-    # Incomplete checklist cannot be submitted
-    r2 = client.post("/api/v1/exit-checkouts", json=checkout_body(staff_name="Half Done", checklist=[{"n": 1, "answer": "YES", "remarks": ""}]), headers=users["wau"]).json()
-    assert client.post(f"/api/v1/exit-checkouts/{r2['id']}/submit", headers=users["wau"]).status_code == 400
+    assert [(a["role"], a["name"]) for a in c["approvals"]] == [("ZONAL_DQM", "")]  # typed names and signatures are ignored
+    assert client.post("/api/v1/exit-checkouts", json=checkout_body(district_id=users["war_id"]), headers=chain["zonal"]).status_code == 403
+    half = client.post("/api/v1/exit-checkouts", json=checkout_body(staff_name="Half Done", checklist=[{"n": 1, "answer": "YES", "remarks": ""}]), headers=chain["zonal"]).json()
+    assert post(client, chain["zonal"], half["id"], "submit").status_code == 400
 
-    r = client.post(f"/api/v1/exit-checkouts/{c['id']}/submit", headers=users["wau"])
-    assert r.status_code == 200 and r.json()["status"] == "SUBMITTED"
-    assert any(a["role"] == "DISTRICT_DQM" and a["name"] == "District DQM WAU" for a in r.json()["approvals"])
+    # nobody but the Zonal officer certifies, and nobody confirms before that
+    for who in ("lead", "deputy", "region", "national", "admin"):
+        assert post(client, chain[who], cid, "submit").status_code == 403, who
+    assert post(client, chain["lead"], cid, "confirm").status_code == 409
+    r = post(client, chain["zonal"], cid, "submit").json()
+    assert r["status"] == "SUBMITTED" and r["waiting_for"] == ["DISTRICT_DQM", "DEPUTY_DQM"] and r["can_confirm"] is False
+    assert r["approvals"][0]["name"] == "District DQM WAU" and r["approvals"][0]["comment"] == "All done"
+    assert client.put(f"/api/v1/exit-checkouts/{cid}", json=checkout_body(), headers=chain["zonal"]).status_code == 409
 
-    assert client.post(f"/api/v1/exit-checkouts/{c['id']}/national-sign", json={"comment": "ok"}, headers=users["regional"]).status_code == 403
-    r = client.post(f"/api/v1/exit-checkouts/{c['id']}/national-sign", json={"comment": "Countersigned"}, headers=users["national"])
-    assert r.status_code == 200 and r.json()["status"] == "NATIONAL_SIGNED" and r.json()["national_signed_name"] == "National DQM"
-    # District can no longer edit after countersign
-    assert client.put(f"/api/v1/exit-checkouts/{c['id']}", json=checkout_body(), headers=users["wau"]).status_code == 409
+    # the region waits for both; either of the two may be first; nobody signs twice or for another district
+    assert post(client, chain["region"], cid, "confirm").status_code == 409
+    assert post(client, chain["other_lead"], cid, "confirm").status_code == 404
+    for who in ("zonal", "national", "admin", "ds", "nfc"):
+        assert post(client, chain[who], cid, "confirm").status_code in (403, 404), who
+    mine = lambda who: [x["my_turn"] for x in client.get("/api/v1/exit-checkouts", headers=chain[who]).json() if x["id"] == cid]  # noqa: E731
+    assert mine("lead") == mine("deputy") == [True] and mine("region") == mine("national") == [False]
+    r = post(client, chain["deputy"], cid, "confirm", comment="Checked").json()
+    assert r["waiting_for"] == ["DISTRICT_DQM"] and mine("deputy") == [False]
+    assert post(client, chain["deputy"], cid, "confirm").status_code == 409
+    assert post(client, chain["national"], cid, "clearance", decision="CLEARED_PAYMENT").status_code == 409
+    assert post(client, chain["lead"], cid, "confirm").json()["waiting_for"] == ["REGIONAL_DQM"]
+    for who in ("ds", "nfc"):  # not approved yet: not in their list, not by its address either
+        assert client.get("/api/v1/exit-checkouts", headers=chain[who]).json() == []
+        assert client.get(f"/api/v1/exit-checkouts/{cid}", headers=chain[who]).status_code == 404
+        assert client.get(f"/api/v1/exit-checkouts/{cid}/export", headers=chain[who]).status_code == 404
+    r = post(client, chain["region"], cid, "confirm").json()
+    assert r["status"] == "NATIONAL_SIGNED" and r["approved_at"] and r["waiting_for"] == []
+    assert {a["role"]: a["name"] for a in r["approvals"]} == {"ZONAL_DQM": "District DQM WAU", "DISTRICT_DQM": "Name of lead", "DEPUTY_DQM": "Name of deputy", "REGIONAL_DQM": "Name of region"}
 
-    assert client.post(f"/api/v1/exit-checkouts/{c['id']}/clearance", json={"decision": "NOT_CLEARED"}, headers=users["national"]).status_code == 400
-    r = client.post(f"/api/v1/exit-checkouts/{c['id']}/clearance", json={"decision": "CONDITIONAL", "outstanding_issues": "Replace SD card", "deadline": (date.today() - timedelta(days=1)).isoformat()}, headers=users["national"])
+    for who in ("ds", "nfc", "national", "zonal", "lead", "deputy", "region"):
+        assert [x["id"] for x in client.get("/api/v1/exit-checkouts", params={"status": "NATIONAL_SIGNED"}, headers=chain[who]).json()] == [cid], who
+        for fmt in ("pdf", "xlsx"):
+            assert client.get(f"/api/v1/exit-checkouts/{cid}/export", params={"format": fmt}, headers=chain[who]).status_code == 200
+    assert client.get(f"/api/v1/exit-checkouts/{cid}", headers=chain["other_ds"]).status_code == 404
+    assert client.get("/api/v1/exit-checkouts/summary", params={"level": "national"}, headers=chain["nfc"]).json()["totals"]["total"] == 1  # the draft is not counted
+    for who in ("ds", "nfc"):  # read only
+        assert client.post("/api/v1/exit-checkouts", json=checkout_body(district_id=users["wau_id"]), headers=chain[who]).status_code == 403
+        assert client.request("DELETE", f"/api/v1/exit-checkouts/{cid}", json={"reason": "x"}, headers=chain[who]).status_code == 403
+        assert post(client, chain[who], cid, "return", reason="x").status_code == 403
+
+    assert post(client, chain["national"], cid, "clearance", decision="NOT_CLEARED").status_code == 400
+    r = post(client, chain["national"], cid, "clearance", decision="CONDITIONAL", outstanding_issues="Replace SD card", deadline=(date.today() - timedelta(days=1)).isoformat())
     assert r.status_code == 200 and r.json()["status"] == "CLEARED" and r.json()["decision"] == "CONDITIONAL"
-    assert client.put(f"/api/v1/exit-checkouts/{c['id']}", json=checkout_body(), headers=users["national"]).status_code == 409
-
-    for fmt in ("pdf", "xlsx"):
-        assert client.get(f"/api/v1/exit-checkouts/{c['id']}/export", params={"format": fmt}, headers=users["regional"]).status_code == 200
+    assert post(client, chain["national"], cid, "return", reason="late").status_code == 409
 
 
-def test_listing_and_summaries(client, users):  # noqa: F811
+def test_return_for_correction_restarts_the_steps(client, chain):
+    cid = client.post("/api/v1/exit-checkouts", json=checkout_body(), headers=chain["zonal"]).json()["id"]
+    post(client, chain["zonal"], cid, "submit")
+    post(client, chain["lead"], cid, "confirm")
+    assert post(client, chain["zonal"], cid, "return", reason="oops").status_code == 403
+    assert post(client, chain["deputy"], cid, "return", reason=" ").status_code == 400
+    r = post(client, chain["deputy"], cid, "return", reason="Recount EA 2").json()
+    assert r["status"] == "DRAFT" and r["approvals"] == [] and (r["returned_name"], r["return_reason"]) == ("Name of deputy", "Recount EA 2")
+    row = client.get("/api/v1/exit-checkouts", headers=chain["zonal"]).json()[0]
+    assert row["returned"] is True and row["my_turn"] is True
+    assert client.put(f"/api/v1/exit-checkouts/{cid}", json=checkout_body(), headers=chain["zonal"]).status_code == 200
+    r = approve(client, chain, cid)
+    assert r["status"] == "NATIONAL_SIGNED" and r["return_reason"] is None
+    # an approved one can still be returned, by National DQM only, and then leaves the readers' lists
+    assert post(client, chain["lead"], cid, "return", reason="x").status_code == 403
+    assert post(client, chain["national"], cid, "return", reason="Wrong SD card").json()["status"] == "DRAFT"
+    assert client.get("/api/v1/exit-checkouts", headers=chain["ds"]).json() == []
+
+
+def test_checkouts_from_before_the_four_steps(client, chain):
+    from app.db.session import SessionLocal
+    from app.models import CheckoutStatus, ExitCheckout
+
+    ids = [client.post("/api/v1/exit-checkouts", json=checkout_body(staff_name=f"Old {n}"), headers=chain["zonal"]).json()["id"] for n in range(2)]
+    old = '[{"role":"DISTRICT_DQM","name":"Typed name","comment":"","signed_on":"2026-11-01"},{"role":"NATIONAL_FC","name":"Old coordinator","comment":"","signed_on":null}]'
+    with SessionLocal() as db:
+        for cid, status in zip(ids, (CheckoutStatus.SUBMITTED, CheckoutStatus.NATIONAL_SIGNED)):
+            r = db.get(ExitCheckout, cid)
+            r.status, r.approvals = status, old
+        db.commit()
+    first = client.get(f"/api/v1/exit-checkouts/{ids[0]}", headers=chain["lead"]).json()
+    assert first["waiting_for"] == ["DISTRICT_DQM", "DEPUTY_DQM"] and first["can_confirm"] is True
+    r = post(client, chain["lead"], ids[0], "confirm").json()
+    assert {a["role"]: a["name"] for a in r["approvals"]} == {"DISTRICT_DQM": "Name of lead", "NATIONAL_FC": "Old coordinator"}
+    assert client.get(f"/api/v1/exit-checkouts/{ids[1]}/export", params={"format": "pdf"}, headers=chain["ds"]).status_code == 200
+
+
+def test_listing_and_summaries(client, users, chain):  # noqa: F811
     a = client.post("/api/v1/exit-checkouts", json=checkout_body(), headers=users["wau"]).json()
     client.post("/api/v1/exit-checkouts", json=checkout_body(staff_name="Mohamed Kamara", role="SUPERVISOR", login_id="1961"), headers=users["wau"])
     client.post("/api/v1/exit-checkouts", json=checkout_body(staff_name="Sorie Koroma"), headers=users["war"])
-    client.post(f"/api/v1/exit-checkouts/{a['id']}/submit", headers=users["wau"])
-    client.post(f"/api/v1/exit-checkouts/{a['id']}/national-sign", json={}, headers=users["national"])
+    approve(client, chain, a["id"])
     client.post(f"/api/v1/exit-checkouts/{a['id']}/clearance", json={"decision": "CLEARED_PAYMENT"}, headers=users["national"])
 
     assert len(client.get("/api/v1/exit-checkouts", headers=users["wau"]).json()) == 2

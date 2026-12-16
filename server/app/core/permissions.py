@@ -25,7 +25,9 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "exit_checkouts.create": ("Field exit protocol", "Create a check-out"),
     "exit_checkouts.edit": ("Field exit protocol", "Edit a check-out that is not yet cleared"),
     "exit_checkouts.submit": ("Field exit protocol", "Certify (submit) a check-out"),
-    "exit_checkouts.sign": ("Field exit protocol", "Countersign a check-out as National DQM"),
+    "exit_checkouts.confirm": ("Field exit protocol", "Confirm a certified check-out in one's own step (District, Deputy or Regional DQM), or return it"),
+    "exit_checkouts.sign": ("Field exit protocol", "Return a certified or approved check-out for correction (National DQM)"),
+    "exit_checkouts.approved": ("Field exit protocol", "Receive the approved check-outs in scope (read only)"),
     "exit_checkouts.clear": ("Field exit protocol", "Record the Director's clearance decision"),
     "exit_checkouts.delete": ("Field exit protocol", "Delete and restore check-outs"),
     "users.manage": ("Administration", "Create and edit users and their scope"),
@@ -63,12 +65,12 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
 _DISTRICT = [
     "dashboard.view", "errors.edit", "errors.delete", "reports.export",
     "daily_reports.view", "daily_reports.create", "daily_reports.edit", "daily_reports.submit", "daily_reports.delete", "analytics.view",
-    "exit_checkouts.view", "exit_checkouts.create", "exit_checkouts.edit", "exit_checkouts.submit", "exit_checkouts.delete",
+    "exit_checkouts.view", "exit_checkouts.create", "exit_checkouts.edit", "exit_checkouts.submit", "exit_checkouts.confirm", "exit_checkouts.delete",
 ]
 _REGIONAL = [
     "dashboard.view", "dashboard.whole_district", "errors.edit", "errors.delete", "reports.export",
     "daily_reports.view", "daily_reports.edit", "daily_reports.delete", "analytics.view",
-    "exit_checkouts.view", "exit_checkouts.edit", "exit_checkouts.delete",
+    "exit_checkouts.view", "exit_checkouts.edit", "exit_checkouts.confirm", "exit_checkouts.delete",
 ]
 _NATIONAL = [
     "dashboard.view", "dashboard.whole_district", "errors.edit", "errors.delete", "reports.export",
@@ -86,7 +88,8 @@ DEFAULT_ROLE_PERMISSIONS: dict[Role, list[str]] = {
     Role.ME_DISTRICT: ["mefm.collect", "mefm.view", "sync.use", "me_kpi.collect", "me_kpi.view"],
     Role.ME_REGIONAL: ["mefm.view", "mefm.review", "me_kpi.collect", "me_kpi.view", "me_kpi.export"],
     Role.ME_DAILY: ["me_daily.view", "me_daily.manage", "me_fac.view", "me_fac.manage"],
-    Role.DISTRICT_STATISTICIAN: ["incidents.report", "incidents.view", "incidents.manage", "incidents.escalate", "incidents.export"],
+    Role.DISTRICT_STATISTICIAN: ["incidents.report", "incidents.view", "incidents.manage", "incidents.escalate", "incidents.export", "exit_checkouts.approved"],
+    Role.NATIONAL_FC: ["exit_checkouts.approved"],
     Role.INCIDENT_VIEWER: ["incidents.view"],
     Role.INCIDENT_ADMIN: [code for code in PERMISSIONS if code.startswith("incidents.")],
     Role.ADMIN: [code for code in PERMISSIONS if code != "sync.use"],

@@ -18,9 +18,9 @@ export function useGeoScope() {
   return {
     regions: visibleRegions,
     districts: visibleDistricts,
-    isNational: user?.role === "NATIONAL_DQM" || user?.role === "ADMIN",
+    isNational: user?.role === "NATIONAL_DQM" || user?.role === "ADMIN" || user?.role === "NATIONAL_FC",
     isRegional: user?.role === "REGIONAL",
-    isDistrict: user?.role === "DISTRICT_DQM",
+    isDistrict: user?.role === "DISTRICT_DQM" || (user?.role === "DISTRICT_STATISTICIAN" && user.district_ids?.length === 1),
     loading: regions.isLoading || districts.isLoading,
   };
 }

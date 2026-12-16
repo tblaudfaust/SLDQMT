@@ -21,13 +21,14 @@ const roleLabel: Record<string, string> = {
   DISTRICT_STATISTICIAN: "District Statistician",
   INCIDENT_VIEWER: "Incident Viewer",
   INCIDENT_ADMIN: "Incident Admin (CCIT-Lead)",
+  NATIONAL_FC: "National Field Coordinator",
 };
 
 export default function Layout() {
   const { user, logout, can, refreshUser } = useAuth();
   const qc = useQueryClient();
   const [changePw, setChangePw] = useState(false);
-  const isNational = user?.role === "NATIONAL_DQM" || user?.role === "ADMIN";
+  const isNational = user?.role === "NATIONAL_DQM" || user?.role === "ADMIN" || user?.role === "NATIONAL_FC";
   const isRegionalUp = isNational || user?.role === "REGIONAL";
   // M&E staff work only with training evaluations: the field-monitoring manuals and the tablet app are not for them
   const isIncidentRole = user?.role === "DISTRICT_STATISTICIAN" || user?.role === "INCIDENT_VIEWER" || user?.role === "INCIDENT_ADMIN";
@@ -54,7 +55,7 @@ export default function Layout() {
               {can("analytics.view") && <AnalyticsMenu />}
             </>
           )}
-          {can("exit_checkouts.view") && (
+          {(can("exit_checkouts.view") || can("exit_checkouts.approved")) && (
             <>
               <div className="px-3 pt-5 pb-1 text-base font-bold text-white">Field exit protocol</div>
               <NavLink to="/dqm/exit" end className={link}><ClipboardCheck size={16} /> Check-outs</NavLink>

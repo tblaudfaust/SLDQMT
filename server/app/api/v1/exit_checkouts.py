@@ -2,16 +2,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from app.api.deps import audit, diff, has_perm, require_perm, snapshot
+from app.api.deps import audit, diff, get_current_user, has_perm, snapshot
 from app.db.session import get_db
 from app.models import CheckoutStatus, ClearanceDecision, StaffRole, User
-from app.schemas.exit_checkout import APPROVALS, CHECKLIST, DECISIONS, ITEMS, CheckoutIn, CheckoutListRow, CheckoutOut, ClearanceIn, DeleteIn, ExitSummary, SignIn, TeamEa, TeamStaff
+from app.schemas.exit_checkout import APPROVALS, CHECKLIST, DECISIONS, ITEMS, OLD_APPROVALS, RECIPIENTS, CheckoutIn, CheckoutListRow, CheckoutOut, ClearanceIn, DeleteIn, ExitSummary, SignIn, TeamEa, TeamStaff
 from app.services import exit_checkout_service as svc
 from app.services import report_service
 
 router = APIRouter(prefix="/exit-checkouts", tags=["exit-checkouts"])
 
-view = require_perm("exit_checkouts.view")
+
+def view(request: Request, user: User = Depends(get_current_user)) -> User:
+    """Staff of the protocol, or the readers of approved check-outs (the service limits them to those)."""
+    if not has_perm(request, "exit_checkouts.view") and not has_perm(request, "exit_checkouts.approved"):
+        raise HTTPException(403, "You do not have the right: exit_checkouts.view")
+    return user
 
 
 def _perms(request: Request) -> set[str]:
@@ -33,15 +38,15 @@ def options(request: Request, user: User = Depends(view)):
         "checklist": [{"n": n, "text": t} for n, t in CHECKLIST],
         "items": [{"code": c, "text": t} for c, t in ITEMS],
         "approvals": [{"role": c, "text": t} for c, t in APPROVALS],
+        "old_approvals": [{"role": c, "text": t} for c, t in OLD_APPROVALS],
+        "recipients": RECIPIENTS,
         "decisions": DECISIONS,
+        "my_step": svc.step_of(user),
         "can_create": "exit_checkouts.create" in p,
         "can_edit": "exit_checkouts.edit" in p,
-        "can_submit": "exit_checkouts.submit" in p,
-        "can_sign": "exit_checkouts.sign" in p,
+        "can_submit": "exit_checkouts.submit" in p and svc.step_of(user) == "ZONAL_DQM",
         "can_clear": "exit_checkouts.clear" in p,
         "can_delete": "exit_checkouts.delete" in p,
-        # kept for older clients
-        "can_national": "exit_checkouts.sign" in p and "exit_checkouts.clear" in p,
     }
 
 
@@ -84,12 +89,12 @@ def create(body: CheckoutIn, request: Request, db: Session = Depends(get_db), us
     r = svc.create(db, user, _perms(request), body)
     audit(db, user, "exit_checkout.create", "exit_checkout", r.id, {"staff_name": r.staff_name, "role": r.role, "district_id": r.district_id}, request)
     db.commit()
-    return svc.to_out(db, r)
+    return svc.to_out(db, r, user)
 
 
 @router.get("/{checkout_id}", response_model=CheckoutOut)
 def get(checkout_id: int, db: Session = Depends(get_db), user: User = Depends(view)):
-    return svc.to_out(db, svc.get_in_scope(db, user, checkout_id))
+    return svc.to_out(db, svc.get_in_scope(db, user, checkout_id), user)
 
 
 @router.put("/{checkout_id}", response_model=CheckoutOut)
@@ -98,7 +103,7 @@ def update(checkout_id: int, body: CheckoutIn, request: Request, db: Session = D
     r = svc.update(db, user, _perms(request), checkout_id, body)
     audit(db, user, "exit_checkout.update", "exit_checkout", r.id, {"changes": diff(before, snapshot(r))}, request)
     db.commit()
-    return svc.to_out(db, r)
+    return svc.to_out(db, r, user)
 
 
 @router.post("/{checkout_id}/submit", response_model=CheckoutOut)
@@ -106,15 +111,23 @@ def submit(checkout_id: int, request: Request, db: Session = Depends(get_db), us
     r = svc.submit(db, user, _perms(request), checkout_id)
     audit(db, user, "exit_checkout.submit", "exit_checkout", r.id, None, request)
     db.commit()
-    return svc.to_out(db, r)
+    return svc.to_out(db, r, user)
 
 
-@router.post("/{checkout_id}/national-sign", response_model=CheckoutOut)
-def national_sign(checkout_id: int, body: SignIn, request: Request, db: Session = Depends(get_db), user: User = Depends(view)):
-    r = svc.national_sign(db, user, _perms(request), checkout_id, body.comment)
-    audit(db, user, "exit_checkout.national_sign", "exit_checkout", r.id, body.comment, request)
+@router.post("/{checkout_id}/confirm", response_model=CheckoutOut)
+def confirm(checkout_id: int, body: SignIn, request: Request, db: Session = Depends(get_db), user: User = Depends(view)):
+    r = svc.confirm(db, user, _perms(request), checkout_id, body.comment)
+    audit(db, user, "exit_checkout.confirm", "exit_checkout", r.id, {"step": svc.step_of(user), "comment": body.comment}, request)
     db.commit()
-    return svc.to_out(db, r)
+    return svc.to_out(db, r, user)
+
+
+@router.post("/{checkout_id}/return", response_model=CheckoutOut)
+def send_back(checkout_id: int, body: DeleteIn, request: Request, db: Session = Depends(get_db), user: User = Depends(view)):
+    r = svc.send_back(db, user, _perms(request), checkout_id, body.reason)
+    audit(db, user, "exit_checkout.return", "exit_checkout", r.id, {"reason": body.reason}, request)
+    db.commit()
+    return svc.to_out(db, r, user)
 
 
 @router.post("/{checkout_id}/clearance", response_model=CheckoutOut)
@@ -122,7 +135,7 @@ def clearance(checkout_id: int, body: ClearanceIn, request: Request, db: Session
     r = svc.clearance(db, user, _perms(request), checkout_id, body)
     audit(db, user, "exit_checkout.clearance", "exit_checkout", r.id, {"decision": body.decision, "deadline": body.deadline, "issues": body.outstanding_issues}, request)
     db.commit()
-    return svc.to_out(db, r)
+    return svc.to_out(db, r, user)
 
 
 @router.delete("/{checkout_id}", response_model=CheckoutOut)
@@ -130,7 +143,7 @@ def delete(checkout_id: int, body: DeleteIn, request: Request, db: Session = Dep
     r = svc.delete(db, user, _perms(request), checkout_id, body.reason)
     audit(db, user, "exit_checkout.delete", "exit_checkout", r.id, {"staff_name": r.staff_name, "reason": body.reason}, request)
     db.commit()
-    return svc.to_out(db, r)
+    return svc.to_out(db, r, user)
 
 
 @router.post("/{checkout_id}/restore", response_model=CheckoutOut)
@@ -138,7 +151,7 @@ def restore(checkout_id: int, request: Request, db: Session = Depends(get_db), u
     r = svc.restore(db, user, _perms(request), checkout_id)
     audit(db, user, "exit_checkout.restore", "exit_checkout", r.id, None, request)
     db.commit()
-    return svc.to_out(db, r)
+    return svc.to_out(db, r, user)
 
 
 @router.get("/{checkout_id}/export")

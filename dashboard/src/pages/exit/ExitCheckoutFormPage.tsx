@@ -41,12 +41,6 @@ export default function ExitCheckoutFormPage() {
   }, [existing.data]);
   useEffect(() => {
     if (isNew && user?.role === "DISTRICT_DQM" && user.district_ids?.length === 1) setForm((f) => ({ ...f, district_id: user.district_ids![0] }));
-    // a new check-out: the signed-in officer's row is prefilled with their name and today (editable)
-    if (isNew && user) {
-      const role = user.role === "NATIONAL_DQM" ? "NATIONAL_DQM" : "DISTRICT_DQM";
-      const today = new Date().toISOString().slice(0, 10);
-      setForm((f) => (f.approvals.some((a) => a.role === role && a.name) ? f : { ...f, approvals: [...f.approvals.filter((a) => a.role !== role), { role, name: user.full_name, comment: "", signed_on: today }] }));
-    }
   }, [isNew, user]);
 
   // only supervisors are checked out; the name and login ID of the team's supervisor come from the staff register.
@@ -62,11 +56,10 @@ export default function ExitCheckoutFormPage() {
   const c = existing.data;
   const opts = options.data;
   const deleted = !!c?.deleted_at;
-  const editable = (isNew ? !!opts?.can_create : !!opts?.can_edit) && !deleted && c?.status !== "CLEARED" && !(c?.status === "NATIONAL_SIGNED" && !opts?.can_sign);
+  const editable = (isNew ? !!opts?.can_create : !!opts?.can_edit) && !deleted && (isNew || c?.status === "DRAFT");
   const ro = !editable;
-  const canSubmit = editable && !!opts?.can_submit && (isNew || c?.status === "DRAFT");
-  const canSign = !!opts?.can_sign && !deleted && c?.status === "SUBMITTED";
-  const canClear = !!opts?.can_clear && !deleted && (c?.status === "SUBMITTED" || c?.status === "NATIONAL_SIGNED");
+  const canSubmit = editable && !!opts?.can_submit;
+  const canClear = !!opts?.can_clear && !deleted && c?.status === "NATIONAL_SIGNED";
   const [reason, setReason] = useState("");
   const del = useMutation({ mutationFn: () => api.delete<Checkout>(`/exit-checkouts/${id}`, { reason }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["exit-checkouts"] }); qc.invalidateQueries({ queryKey: ["exit-checkout", id] }); setReason(""); setError(null); }, onError: setError });
   const restore = useMutation({ mutationFn: () => api.post<Checkout>(`/exit-checkouts/${id}/restore`), onSuccess: () => { qc.invalidateQueries({ queryKey: ["exit-checkouts"] }); qc.invalidateQueries({ queryKey: ["exit-checkout", id] }); setError(null); }, onError: setError });
@@ -88,7 +81,9 @@ export default function ExitCheckoutFormPage() {
     onSuccess: (saved) => { qc.invalidateQueries({ queryKey: ["exit-checkouts"] }); qc.invalidateQueries({ queryKey: ["exit-checkout", String(saved.id)] }); setError(null); if (isNew) nav(`/dqm/exit/${saved.id}`, { replace: true }); },
     onError: setError,
   });
-  const sign = useMutation({ mutationFn: () => api.post<Checkout>(`/exit-checkouts/${id}/national-sign`, { comment: comment || null }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["exit-checkouts"] }); qc.invalidateQueries({ queryKey: ["exit-checkout", id] }); setError(null); }, onError: setError });
+  const signed = { onSuccess: () => { qc.invalidateQueries({ queryKey: ["exit-checkouts"] }); qc.invalidateQueries({ queryKey: ["exit-checkout", id] }); setComment(""); setError(null); }, onError: setError };
+  const confirmStep = useMutation({ mutationFn: () => api.post<Checkout>(`/exit-checkouts/${id}/confirm`, { comment: comment || null }), ...signed });
+  const sendBack = useMutation({ mutationFn: () => api.post<Checkout>(`/exit-checkouts/${id}/return`, { reason: comment }), ...signed });
   const clear = useMutation({ mutationFn: () => api.post<Checkout>(`/exit-checkouts/${id}/clearance`, { decision, outstanding_issues: issues || null, deadline: deadline || null, decided_name: decidedName || null }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["exit-checkouts"] }); qc.invalidateQueries({ queryKey: ["exit-checkout", id] }); setError(null); }, onError: setError });
 
   if (!isNew && existing.isLoading) return <Spinner />;
@@ -247,35 +242,41 @@ export default function ExitCheckoutFormPage() {
       </Card>
 
       <Card title="Certification and approval" className="mb-4">
+        {c?.return_reason && <div className="mb-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800"><b>Returned for correction</b> by {c.returned_name} {fmt(c.returned_at)}: {c.return_reason}</div>}
         <table className="table">
           <thead><tr><th>Role</th><th>Name</th><th>Comment</th><th className="w-40">Signed on</th></tr></thead>
           <tbody>
-            {opts.approvals.map(({ role, text }) => {
-              const inApp = role === "DISTRICT_DQM" || role === "NATIONAL_DQM";
+            {[...opts.approvals, ...opts.old_approvals.filter(({ role }) => approval(role).name)].map(({ role, text }, i) => {
               const a = approval(role);
+              const mine = canSubmit && role === "ZONAL_DQM";
               return (
-                <tr key={role}>
-                  <td>{text}{inApp && <div className="text-xs text-slate-400">filled with the signer's name and date if left blank</div>}</td>
-                  <td><input className={cell} disabled={ro} value={a.name} onChange={(e) => setApproval(role, { name: e.target.value })} /></td>
-                  <td><input className={cell} disabled={ro} value={a.comment} onChange={(e) => setApproval(role, { comment: e.target.value })} /></td>
-                  <td><input type="date" className={cell} disabled={ro} value={a.signed_on ?? ""} onChange={(e) => setApproval(role, { signed_on: e.target.value || null })} /></td>
+                <tr key={role} className={clsx(c?.waiting_for.includes(role) && "bg-amber-50")}>
+                  <td>{i < opts.approvals.length ? `${i + 1}. ` : ""}{text}</td>
+                  <td>{a.name || (mine ? <span className="text-slate-500">{user?.full_name}</span> : c?.waiting_for.includes(role) ? <span className="text-amber-800">Waiting</span> : "")}</td>
+                  <td>{mine ? <input aria-label={`${text}: comment`} className={cell} value={a.comment} onChange={(e) => setApproval(role, { comment: e.target.value })} /> : a.comment}</td>
+                  <td className="whitespace-nowrap">{a.signed_by || c?.status !== "DRAFT" ? fmtDate(a.signed_on) : ""}</td>
                 </tr>
               );
             })}
           </tbody>
         </table>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          {editable && <button className="btn-outline" disabled={save.isPending} onClick={() => save.mutate(false)}>{isNew ? "Save draft" : "Save"}</button>}
-          {canSubmit && <button className="btn-primary" disabled={save.isPending} onClick={() => save.mutate(true)}>Save and certify (submit)</button>}
-          {c?.submitted_at && <span className="text-sm text-slate-500">Certified by District DQM {fmt(c.submitted_at)}</span>}
-          {c?.national_signed_at && <span className="text-sm text-slate-500">· Countersigned by {c.national_signed_name} {fmt(c.national_signed_at)}{c.national_comment ? ` (${c.national_comment})` : ""}</span>}
-        </div>
-        {canSign && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
-            <input className="input md:w-80" placeholder="National DQM comment (optional)" value={comment} onChange={(e) => setComment(e.target.value)} />
-            <button className="btn-primary" disabled={sign.isPending} onClick={() => sign.mutate()}>Countersign as National DQM</button>
+        {editable && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button className="btn-outline" disabled={save.isPending} onClick={() => save.mutate(false)}>{isNew ? "Save draft" : "Save"}</button>
+            {canSubmit && <button className="btn-primary" disabled={save.isPending} onClick={() => save.mutate(true)}>Save and certify (submit)</button>}
           </div>
         )}
+        {(c?.can_confirm || c?.can_return) && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+            <input aria-label="Comment" className="input md:w-96" placeholder={c.can_confirm ? "Comment (required to return)" : "What must be corrected"} value={comment} onChange={(e) => setComment(e.target.value)} />
+            {c.can_confirm && <button className="btn-primary" disabled={confirmStep.isPending} onClick={() => confirmStep.mutate()}>Confirm and validate</button>}
+            {c.can_return && <button className="btn-outline text-red-700" disabled={!comment.trim() || sendBack.isPending} onClick={() => { if (confirm("Return this check-out for correction? All signatures are removed and it must be certified again.")) sendBack.mutate(); }}>Return for correction</button>}
+          </div>
+        )}
+        <div className="mt-4 border-t border-slate-100 pt-3 text-sm">
+          <div className="mb-1 font-semibold text-slate-700">Approval reports sent to</div>
+          <ul className="space-y-1">{opts.recipients.map((x) => <li key={x}>{x} {c?.approved_at && <span className="text-green-700">· sent {fmt(c.approved_at)}</span>}</li>)}</ul>
+        </div>
       </Card>
 
       <Card title="D. Clearance: decision and approval by Director, Data Science Division" className="mb-4">
@@ -300,7 +301,7 @@ export default function ExitCheckoutFormPage() {
             <div className="md:col-span-2"><button className="btn-primary" disabled={!decision || clear.isPending} onClick={() => clear.mutate()}>Record clearance decision</button></div>
           </div>
         ) : (
-          <p className="text-sm text-slate-500">{c?.status === "DRAFT" || isNew ? "Recorded by National DQM after the district has certified the check-out." : "Awaiting the Director's decision, recorded by National DQM."}</p>
+          <p className="text-sm text-slate-500">{c?.status === "DRAFT" || isNew ? "Recorded by National DQM after every step above is signed." : c?.status === "SUBMITTED" ? "Recorded by National DQM after every step above is signed." : "Awaiting the Director's decision, recorded by National DQM."}</p>
         )}
       </Card>
       {!isNew && opts.can_delete && !deleted && (

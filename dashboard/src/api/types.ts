@@ -1,4 +1,4 @@
-export type Role = "FIELD_MONITOR" | "DISTRICT_DQM" | "REGIONAL" | "NATIONAL_DQM" | "ADMIN" | "ME" | "ME_DISTRICT" | "ME_REGIONAL" | "ME_DAILY" | "DISTRICT_STATISTICIAN" | "INCIDENT_VIEWER" | "INCIDENT_ADMIN";
+export type Role = "FIELD_MONITOR" | "DISTRICT_DQM" | "REGIONAL" | "NATIONAL_DQM" | "ADMIN" | "ME" | "ME_DISTRICT" | "ME_REGIONAL" | "ME_DAILY" | "DISTRICT_STATISTICIAN" | "INCIDENT_VIEWER" | "INCIDENT_ADMIN" | "NATIONAL_FC";
 export type Status = "UNRESOLVED" | "RESOLVED";
 
 export interface User {
@@ -436,7 +436,7 @@ export interface EaChecklist { code: string; name: string; checklist: ChecklistR
 export interface TeamStaff { role: StaffRole; name: string; login_id: string | null; ea_code: string | null }
 export interface TeamEa { code: string; name: string; enumerator: string | null }
 export interface ItemRow { item: string; returned: boolean | null; condition: string; clearance: string }
-export interface ApprovalRow { role: string; name: string; comment: string; signed_on: string | null }
+export interface ApprovalRow { role: string; name: string; comment: string; signed_on: string | null; signed_by?: number | null }
 
 export interface CheckoutIn {
   district_id?: number | null;
@@ -467,6 +467,13 @@ export interface Checkout extends CheckoutIn {
   national_signed_name: string | null;
   national_signed_at: string | null;
   national_comment: string | null;
+  approved_at: string | null;
+  returned_name: string | null;
+  returned_at: string | null;
+  return_reason: string | null;
+  waiting_for: string[];
+  can_confirm: boolean;
+  can_return: boolean;
   decision: ClearanceDecision | null;
   outstanding_issues: string | null;
   deadline: string | null;
@@ -490,6 +497,9 @@ export interface CheckoutListRow {
   status: CheckoutStatus;
   checklist_no: number;
   items_missing: number;
+  waiting_for: string[];
+  my_turn: boolean;
+  returned: boolean;
   decision: ClearanceDecision | null;
   deadline: string | null;
   submitted_at: string | null;
@@ -500,14 +510,15 @@ export interface ExitOptions {
   checklist: { n: number; text: string }[];
   items: { code: string; text: string }[];
   approvals: { role: string; text: string }[];
+  old_approvals: { role: string; text: string }[];
+  recipients: string[];
   decisions: Record<string, string>;
+  my_step: string | null;
   can_create: boolean;
   can_edit: boolean;
   can_submit: boolean;
-  can_sign: boolean;
   can_clear: boolean;
   can_delete: boolean;
-  can_national: boolean;
 }
 
 export interface ExitSummaryRow {

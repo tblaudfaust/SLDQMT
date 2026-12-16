@@ -79,7 +79,7 @@ export default function ExitSummaryPage() {
         <>
           <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
             <KpiTile label="Staff checked out" value={d.totals.total} sub={d.expected_staff != null ? `${pct(d.totals.total, d.expected_staff)} of ${d.expected_staff.toLocaleString()} in roster` : `${d.totals.supervisors} supervisors · ${d.totals.enumerators} enumerators`} />
-            <KpiTile label="Awaiting national action" value={d.totals.submitted + d.totals.national_signed} sub={`${d.totals.submitted} to countersign · ${d.totals.national_signed} to clear`} tone="amber" />
+            <KpiTile label="Not yet cleared" value={d.totals.submitted + d.totals.national_signed} sub={`${d.totals.submitted} in certification · ${d.totals.national_signed} approved`} tone="amber" />
             <KpiTile label="Cleared" value={d.totals.cleared_payment + d.totals.cleared_redeployment} sub={`${d.totals.cleared_payment} payment · ${d.totals.cleared_redeployment} redeployment`} tone="green" />
             <KpiTile label="Conditional" value={d.totals.conditional} sub={`${d.totals.overdue_conditions} past deadline`} tone="amber" />
             <KpiTile label="Not cleared" value={d.totals.not_cleared} tone="red" />
@@ -128,8 +128,8 @@ export default function ExitSummaryPage() {
                   <Bar dataKey="cleared_redeployment" name="Cleared: redeployment" stackId="d" fill={C.blue} {...bar} />
                   <Bar dataKey="conditional" name="Conditional" stackId="d" fill={C.yellow} {...bar} />
                   <Bar dataKey="not_cleared" name="Not cleared" stackId="d" fill={C.orange} {...bar} />
-                  <Bar dataKey="submitted" name="Awaiting countersign" stackId="d" fill={C.ramp1} {...bar} />
-                  <Bar dataKey="national_signed" name="Awaiting decision" stackId="d" fill={C.none} radius={[0, 4, 4, 0]} {...bar} />
+                  <Bar dataKey="submitted" name="In certification" stackId="d" fill={C.ramp1} {...bar} />
+                  <Bar dataKey="national_signed" name="Approved, awaiting decision" stackId="d" fill={C.none} radius={[0, 4, 4, 0]} {...bar} />
                 </BarChart>
               </ResponsiveContainer>
             </Card>

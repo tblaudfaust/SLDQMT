@@ -18,8 +18,8 @@ class StaffRole(str, enum.Enum):
 
 class CheckoutStatus(str, enum.Enum):
     DRAFT = "DRAFT"
-    SUBMITTED = "SUBMITTED"  # District DQM certified
-    NATIONAL_SIGNED = "NATIONAL_SIGNED"  # National DQM countersigned
+    SUBMITTED = "SUBMITTED"  # Zonal DQM certified; District DQM, Deputy, then Regional DQM confirm
+    NATIONAL_SIGNED = "NATIONAL_SIGNED"  # approved: every step signed (before December 2026: countersigned by National DQM)
     CLEARED = "CLEARED"  # Director's decision recorded
 
 
@@ -55,7 +55,7 @@ class ExitCheckout(TimestampMixin, Base):
     items: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     supervisor_conduct: Mapped[str | None] = mapped_column(Text)
 
-    # Certification and approval (names/comments typed in; the two DQM roles also sign in-app)
+    # Certification and approval: one row per signed step, written by the server from the signed-in officer
     approvals: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     submitted_by: Mapped[int | None] = mapped_column(ForeignKey("user.id"))
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -63,6 +63,11 @@ class ExitCheckout(TimestampMixin, Base):
     national_signed_name: Mapped[str | None] = mapped_column(String(160))
     national_signed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     national_comment: Mapped[str | None] = mapped_column(Text)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The last return for correction, shown on the draft until it is certified again
+    returned_name: Mapped[str | None] = mapped_column(String(160))
+    returned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    return_reason: Mapped[str | None] = mapped_column(Text)
 
     # D. Clearance by the Director, Data Science Division
     decision: Mapped[ClearanceDecision | None] = mapped_column(Enum(ClearanceDecision, name="clearance_decision"), index=True)

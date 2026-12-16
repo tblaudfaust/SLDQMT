@@ -66,6 +66,7 @@ function Home() {
   if (can("me_fac.view")) return <Navigate to="/me/facilitators" replace />;
   if (can("me_kpi.view")) return <Navigate to="/me/kpi" replace />;
   if (can("incidents.view")) return <Navigate to="/incidents" replace />;
+  if (can("exit_checkouts.approved")) return <Navigate to="/dqm/exit" replace />;
   if (can("mefm.view")) return <Navigate to="/mefm" replace />;
   if (can("daily_reports.view")) return <Navigate to="/dqm/reports" replace />;
   return <Navigate to="/resources" replace />;

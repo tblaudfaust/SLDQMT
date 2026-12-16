@@ -4,7 +4,7 @@ import json
 from datetime import date, datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import CheckoutStatus, ClearanceDecision, District, EnumerationArea, Enumerator, ExitCheckout, Region, StaffRole, Supervisor, Team, User
@@ -14,6 +14,8 @@ from app.schemas.exit_checkout import (
     CHECKLIST,
     DECISIONS,
     ITEMS,
+    OLD_APPROVALS,
+    RECIPIENTS,
     ApprovalRow,
     ChecklistRow,
     CheckoutIn,
@@ -28,6 +30,7 @@ from app.schemas.exit_checkout import (
     TeamStaff,
 )
 from app.services import report_service
+from app.services.permission_service import effective_permissions
 from app.services.scope import assigned_team_ids_for, chiefdom_codes_for, district_ids_for, in_chiefdoms
 
 JSON_FIELDS = {"checklist": ChecklistRow, "ea_checklists": EaChecklist, "items": ItemRow, "approvals": ApprovalRow}
@@ -52,7 +55,36 @@ def _geo(db: Session):
     )
 
 
-def to_out(db: Session, r: ExitCheckout, geo=None) -> CheckoutOut:
+APPROVED = (CheckoutStatus.NATIONAL_SIGNED, CheckoutStatus.CLEARED)
+STEP_NAMES = dict(APPROVALS)
+
+
+def step_of(user: User) -> str | None:
+    """The one step of the certification an account can sign. District DQM accounts without a tier are SA-level officers."""
+    if user.role == Role.REGIONAL:
+        return "REGIONAL_DQM"
+    if user.role == Role.DISTRICT_DQM:
+        return {"District Lead": "DISTRICT_DQM", "District Deputy": "DEPUTY_DQM"}.get(user.tier or "", "ZONAL_DQM")
+    return None
+
+
+def waiting_for(r: ExitCheckout) -> list[str]:
+    """The steps that can sign a certified check-out now."""
+    if r.status != CheckoutStatus.SUBMITTED or r.deleted_at is not None:
+        return []
+    signed = {a.role for a in _loads(r.approvals, ApprovalRow) if a.signed_by}
+    return [s for s in ("DISTRICT_DQM", "DEPUTY_DQM") if s not in signed] or ["REGIONAL_DQM"]
+
+
+def _may_return(r: ExitCheckout, user: User, perms: set[str]) -> bool:
+    if r.deleted_at is not None:
+        return False
+    if r.status == CheckoutStatus.SUBMITTED and "exit_checkouts.confirm" in perms and step_of(user) in ("DISTRICT_DQM", "DEPUTY_DQM", "REGIONAL_DQM"):
+        return True
+    return r.status in (CheckoutStatus.SUBMITTED, CheckoutStatus.NATIONAL_SIGNED) and "exit_checkouts.sign" in perms
+
+
+def to_out(db: Session, r: ExitCheckout, user: User | None = None, geo=None) -> CheckoutOut:
     districts, regions, teams = geo or _geo(db)
     d = districts.get(r.district_id)
     reg = regions.get(d.region_id) if d else None
@@ -60,7 +92,10 @@ def to_out(db: Session, r: ExitCheckout, geo=None) -> CheckoutOut:
     data = {c.key: getattr(r, c.key) for c in r.__table__.columns}
     for f, model in JSON_FIELDS.items():
         data[f] = _loads(getattr(r, f), model)
-    data.update(district=d.name if d else "", region_id=reg.id if reg else None, region=reg.name if reg else "", team=f"{t.code} {t.name}" if t else None)
+    data.update(district=d.name if d else "", region_id=reg.id if reg else None, region=reg.name if reg else "", team=f"{t.code} {t.name}" if t else None, waiting_for=waiting_for(r))
+    if user is not None:
+        perms = effective_permissions(db, user)
+        data.update(can_confirm="exit_checkouts.confirm" in perms and step_of(user) in data["waiting_for"], can_return=_may_return(r, user, perms))
     return CheckoutOut.model_validate(data)
 
 
@@ -88,16 +123,20 @@ def resolve_district(db: Session, user: User, requested: int | None) -> int:
 
 def _visible(db: Session, user: User):
     """A Zonal officer sees the check-outs of their own chiefdom (by SA, or by the codes typed on the
-    form) and any they wrote; None = no extra limit."""
+    form) and any they wrote; the readers of approved check-outs (District Statistician, National Field
+    Coordinator) see those only. None = no extra limit."""
+    limits = []
+    if "exit_checkouts.view" not in effective_permissions(db, user):
+        limits.append(and_(ExitCheckout.status.in_(APPROVED), ExitCheckout.deleted_at.is_(None)))
     codes = chiefdom_codes_for(user)
-    if codes is None:
-        return None
-    typed = [ExitCheckout.sa_ea_codes.like(f"%{sep}{c}%") for c in codes for sep in (" ", ",", ";", "/")]
-    return or_(
-        ExitCheckout.created_by == user.id,
-        ExitCheckout.team_id.in_(select(Team.id).where(in_chiefdoms(Team.code, codes))),
-        in_chiefdoms(ExitCheckout.sa_ea_codes, codes), *typed,
-    )
+    if codes is not None:
+        typed = [ExitCheckout.sa_ea_codes.like(f"%{sep}{c}%") for c in codes for sep in (" ", ",", ";", "/")]
+        limits.append(or_(
+            ExitCheckout.created_by == user.id,
+            ExitCheckout.team_id.in_(select(Team.id).where(in_chiefdoms(Team.code, codes))),
+            in_chiefdoms(ExitCheckout.sa_ea_codes, codes), *typed,
+        ))
+    return and_(*limits) if limits else None
 
 
 def get_in_scope(db: Session, user: User, checkout_id: int) -> ExitCheckout:
@@ -111,13 +150,28 @@ def get_in_scope(db: Session, user: User, checkout_id: int) -> ExitCheckout:
     return r
 
 
+def _old_rows(r: ExitCheckout) -> list[ApprovalRow]:
+    return [a for a in _loads(r.approvals, ApprovalRow) if a.role in dict(OLD_APPROVALS)]
+
+
+def _set_approvals(r: ExitCheckout, rows: list[ApprovalRow]) -> None:
+    r.approvals = json.dumps([a.model_dump(mode="json") for a in rows])
+
+
+def _signature(user: User, step: str, comment: str | None) -> ApprovalRow:
+    return ApprovalRow(role=step, name=user.full_name, comment=(comment or "").strip(), signed_on=date.today(), signed_by=user.id)
+
+
 def _apply(r: ExitCheckout, body: CheckoutIn, district_id: int) -> None:
     if body.team_id is not None and (r.team_id != body.team_id):
         r.team_id = body.team_id
     if body.team_id is None:
         r.team_id = None
-    data = body.model_dump(exclude={"district_id", "team_id"})
-    for f in JSON_FIELDS:
+    data = body.model_dump(exclude={"district_id", "team_id", "approvals"})
+    # nobody signs by typing a name: the form only carries the Zonal officer's comment
+    comment = next((a.comment for a in body.approvals if a.role == "ZONAL_DQM"), "")
+    _set_approvals(r, [*([ApprovalRow(role="ZONAL_DQM", comment=comment)] if comment else []), *_old_rows(r)])
+    for f in JSON_FIELDS.keys() - {"approvals"}:
         data[f] = json.dumps([row.model_dump(mode="json") for row in getattr(body, f)])
     for k, v in data.items():
         setattr(r, k, v)
@@ -209,10 +263,8 @@ def update(db: Session, user: User, perms: set[str], checkout_id: int, body: Che
     r = get_in_scope(db, user, checkout_id)
     if r.deleted_at is not None:
         raise HTTPException(409, "This check-out is deleted; restore it first")
-    if r.status == CheckoutStatus.CLEARED:
-        raise HTTPException(409, "A cleared check-out can no longer be edited")
-    if r.status == CheckoutStatus.NATIONAL_SIGNED and "exit_checkouts.sign" not in perms:
-        raise HTTPException(409, "Countersigned by National DQM; only National DQM can still edit")
+    if r.status != CheckoutStatus.DRAFT:  # the signatures stand for what was signed
+        raise HTTPException(409, "A certified check-out can only be edited after it is returned for correction")
     if body.district_id not in (None, r.district_id):
         raise HTTPException(400, "district cannot be changed")
     _check_team(db, user, body.team_id, r.district_id)
@@ -225,6 +277,8 @@ def update(db: Session, user: User, perms: set[str], checkout_id: int, body: Che
 
 def submit(db: Session, user: User, perms: set[str], checkout_id: int) -> ExitCheckout:
     _need(perms, "exit_checkouts.submit")
+    if step_of(user) != "ZONAL_DQM":
+        raise HTTPException(403, "The Zonal Data Quality Manager certifies the check-out first")
     r = get_in_scope(db, user, checkout_id)
     if r.deleted_at is not None:
         raise HTTPException(409, "This check-out is deleted")
@@ -240,36 +294,57 @@ def submit(db: Session, user: User, perms: set[str], checkout_id: int) -> ExitCh
     r.status = CheckoutStatus.SUBMITTED
     r.submitted_by = user.id
     r.submitted_at = _now()
-    approvals = _loads(r.approvals, ApprovalRow)
-    typed = next((a for a in approvals if a.role == "DISTRICT_DQM"), None)
-    if typed is None or not typed.name or not typed.signed_on:  # blanks are filled with the certifying officer and today
-        row = ApprovalRow(role="DISTRICT_DQM", name=(typed.name if typed and typed.name else user.full_name), comment=(typed.comment if typed else "") or "", signed_on=(typed.signed_on if typed and typed.signed_on else date.today()))
-        approvals = [a for a in approvals if a.role != "DISTRICT_DQM"] + [row]
-        r.approvals = json.dumps([a.model_dump(mode="json") for a in approvals])
+    r.returned_name = r.returned_at = r.return_reason = None
+    comment = next((a.comment for a in _loads(r.approvals, ApprovalRow) if a.role == "ZONAL_DQM"), "")
+    _set_approvals(r, [_signature(user, "ZONAL_DQM", comment), *_old_rows(r)])
     db.commit()
     db.refresh(r)
     return r
 
 
-def national_sign(db: Session, user: User, perms: set[str], checkout_id: int, comment: str | None) -> ExitCheckout:
-    _need(perms, "exit_checkouts.sign")
-    r = get_in_scope(db, user, checkout_id)
+def _locked(db: Session, user: User, checkout_id: int) -> ExitCheckout:
+    """The District DQM and the Deputy may sign at the same moment: one after the other, so neither signature is lost."""
+    get_in_scope(db, user, checkout_id)
+    r = db.execute(select(ExitCheckout).where(ExitCheckout.id == checkout_id).with_for_update().execution_options(populate_existing=True)).scalar_one()
     if r.deleted_at is not None:
         raise HTTPException(409, "This check-out is deleted")
+    return r
+
+
+def confirm(db: Session, user: User, perms: set[str], checkout_id: int, comment: str | None) -> ExitCheckout:
+    _need(perms, "exit_checkouts.confirm")
+    step = step_of(user)
+    if step not in ("DISTRICT_DQM", "DEPUTY_DQM", "REGIONAL_DQM"):
+        raise HTTPException(403, "Only the District DQM, the Deputy and the Regional DQM confirm a check-out")
+    r = _locked(db, user, checkout_id)
     if r.status == CheckoutStatus.DRAFT:
-        raise HTTPException(409, "The district has not submitted this check-out yet")
-    if r.status == CheckoutStatus.CLEARED:
-        raise HTTPException(409, "Already cleared")
-    r.status = CheckoutStatus.NATIONAL_SIGNED
-    r.national_signed_by = user.id
-    r.national_signed_name = user.full_name
-    r.national_signed_at = _now()
-    r.national_comment = comment
+        raise HTTPException(409, "The Zonal Data Quality Manager has not certified this check-out yet")
     rows = _loads(r.approvals, ApprovalRow)
-    typed = next((a for a in rows if a.role == "NATIONAL_DQM"), None)  # a name, comment or date typed on the form is kept
-    approvals = [a for a in rows if a.role != "NATIONAL_DQM"]
-    approvals.append(ApprovalRow(role="NATIONAL_DQM", name=(typed.name if typed and typed.name else user.full_name), comment=comment or (typed.comment if typed else "") or "", signed_on=(typed.signed_on if typed and typed.signed_on else date.today())))
-    r.approvals = json.dumps([a.model_dump(mode="json") for a in approvals])
+    if r.status != CheckoutStatus.SUBMITTED or any(a.role == step and a.signed_by for a in rows):
+        raise HTTPException(409, "Already confirmed")
+    pending = waiting_for(r)
+    if step not in pending:
+        raise HTTPException(409, f"Waiting for: {', '.join(STEP_NAMES[p] for p in pending)}")
+    _set_approvals(r, [a for a in rows if a.role != step] + [_signature(user, step, comment)])
+    if step == "REGIONAL_DQM":  # the last step: the District Statistician and the National Field Coordinator see it from now on
+        r.status = CheckoutStatus.NATIONAL_SIGNED
+        r.approved_at = _now()
+    db.commit()
+    db.refresh(r)
+    return r
+
+
+def send_back(db: Session, user: User, perms: set[str], checkout_id: int, reason: str) -> ExitCheckout:
+    """Return a certified check-out to draft: it is corrected and goes through every step again."""
+    r = _locked(db, user, checkout_id)
+    if not _may_return(r, user, perms):
+        raise HTTPException(409 if r.status in (CheckoutStatus.DRAFT, CheckoutStatus.CLEARED) else 403, "This check-out cannot be returned by you at this stage")
+    if not reason.strip():
+        raise HTTPException(400, "Say what must be corrected")
+    _set_approvals(r, _old_rows(r))
+    r.status = CheckoutStatus.DRAFT
+    r.submitted_by = r.submitted_at = r.approved_at = None
+    r.returned_name, r.returned_at, r.return_reason = user.full_name, _now(), reason.strip()
     db.commit()
     db.refresh(r)
     return r
@@ -280,8 +355,8 @@ def clearance(db: Session, user: User, perms: set[str], checkout_id: int, body: 
     r = get_in_scope(db, user, checkout_id)
     if r.deleted_at is not None:
         raise HTTPException(409, "This check-out is deleted")
-    if r.status == CheckoutStatus.DRAFT:
-        raise HTTPException(409, "The district has not submitted this check-out yet")
+    if r.status not in APPROVED:
+        raise HTTPException(409, "Every step of the certification must be signed before the decision")
     if body.decision in (ClearanceDecision.CONDITIONAL, ClearanceDecision.NOT_CLEARED) and not (body.outstanding_issues or "").strip():
         raise HTTPException(400, "State the outstanding issues or conditions")
     r.decision = body.decision
@@ -353,6 +428,7 @@ def list_checkouts(db: Session, user: User, district_id: int | None, region_id: 
         like = f"%{search}%"
         q = q.where(ExitCheckout.staff_name.ilike(like) | ExitCheckout.login_id.ilike(like) | ExitCheckout.sa_ea_codes.ilike(like))
     out = []
+    mine = step_of(user) if "exit_checkouts.confirm" in effective_permissions(db, user) else None
     for r in db.execute(q).scalars():
         d = districts.get(r.district_id)
         t = teams.get(r.team_id) if r.team_id else None
@@ -362,6 +438,7 @@ def list_checkouts(db: Session, user: User, district_id: int | None, region_id: 
                 team=f"{t.code} {t.name}" if t else None, staff_name=r.staff_name, login_id=r.login_id, role=r.role, status=r.status,
                 checklist_no=sum(1 for c in _loads(r.checklist, ChecklistRow) if c.answer == "NO"),
                 items_missing=sum(1 for i in _loads(r.items, ItemRow) if i.returned is False),
+                waiting_for=waiting_for(r), my_turn=mine in waiting_for(r) or (mine == "ZONAL_DQM" and r.returned_at is not None and r.deleted_at is None), returned=r.returned_at is not None,
                 decision=r.decision, deadline=r.deadline, submitted_at=r.submitted_at, updated_at=r.updated_at, deleted_at=r.deleted_at,
             )
         )
@@ -410,8 +487,8 @@ def summary(db: Session, user: User, level: str, district_id: int | None, region
     scope = district_ids_for(db, user)
     today = date.today()
     if level == "national":
-        if user.role not in (Role.NATIONAL_DQM, Role.ADMIN):
-            raise HTTPException(403, "The national summary is for National DQM")
+        if user.role not in (Role.NATIONAL_DQM, Role.ADMIN, Role.NATIONAL_FC):
+            raise HTTPException(403, "The national summary is for national staff")
         in_scope = list(districts.values())
         units = {r.id: r.name for r in regions.values()}
         unit_of = lambda d: d.region_id  # noqa: E731
@@ -475,6 +552,9 @@ def summary(db: Session, user: User, level: str, district_id: int | None, region
 # ---- Export -----------------------------------------------------------------
 
 
+STATUS_NAMES = {CheckoutStatus.DRAFT: "Draft", CheckoutStatus.SUBMITTED: "Certified, awaiting confirmation", CheckoutStatus.NATIONAL_SIGNED: "Approved", CheckoutStatus.CLEARED: "Cleared"}
+
+
 def _workload_sheets(o: CheckoutOut) -> list[report_service.Sheet]:
     """Section B: one table per ticked EA, or the single table of a check-out without EAs."""
     headers = ["#", "Clearance requirement", "Yes", "No", "Remarks"]
@@ -500,15 +580,17 @@ def export_checkout(db: Session, user: User, checkout_id: int) -> report_service
     sheets = [
         report_service.Sheet("A. Field staff details", ["Field", "Value"], [
             [f"Name of {o.role.value.lower()}", o.staff_name], ["Login ID", f(o.login_id)], ["Role", o.role.value.title()], ["Region / District", f"{o.region} / {o.district}"],
-            ["EA code(s)", f(o.sa_ea_codes)], ["Team", f(o.team)], ["Status", o.status.value.replace("_", " ").title()],
+            ["EA code(s)", f(o.sa_ea_codes)], ["Team", f(o.team)], ["Status", STATUS_NAMES[o.status]],
         ]),
         *_workload_sheets(o),
         report_service.Sheet("C. Final sync and retrieval", ["Item issued", "Returned", "Condition / remarks", "Final clearance status"], [
             [text, "Yes" if items.get(code) and items[code].returned else ("No" if items.get(code) and items[code].returned is False else ""), items[code].condition if items.get(code) else "", items[code].clearance if items.get(code) else ""] for code, text in ITEMS
         ] + [["Comment on the integrity, conduct and attitude of the supervisor", "", f(o.supervisor_conduct), ""]]),
         report_service.Sheet("Certification and approval", ["Role", "Name", "Comment", "Signed on"], [
-            [text, approvals[code].name if approvals.get(code) else "", approvals[code].comment if approvals.get(code) else "", approvals[code].signed_on.isoformat() if approvals.get(code) and approvals[code].signed_on else ""] for code, text in APPROVALS
+            [text, approvals[code].name if approvals.get(code) else "", approvals[code].comment if approvals.get(code) else "", approvals[code].signed_on.isoformat() if approvals.get(code) and approvals[code].signed_on else ""]
+            for code, text in [*APPROVALS, *[x for x in OLD_APPROVALS if approvals.get(x[0]) and approvals[x[0]].name]]
         ]),
+        report_service.Sheet("Approval report sent to", ["Recipient", "Sent on"], [[x, o.approved_at.date().isoformat() if o.approved_at else ""] for x in RECIPIENTS]),
         report_service.Sheet("D. Clearance", ["Decision and approval by Director, Data Science Division", "Value"], [
             [label, "X" if o.decision and o.decision.value == code else ""] for code, label in DECISIONS.items()
         ] + [["Outstanding issues or conditions", f(o.outstanding_issues)], ["Deadline for resolving outstanding issues", o.deadline.isoformat() if o.deadline else ""], ["Decided by", f(o.decided_name)], ["Recorded", report_service._fmt(o.decided_at)]]),
@@ -517,7 +599,7 @@ def export_checkout(db: Session, user: User, checkout_id: int) -> report_service
 
 
 def export_summary(s: ExitSummary) -> report_service.Report:
-    headers = ["Unit", "Total", "Enumerators", "Supervisors", "Draft", "Submitted", "Countersigned", "Cleared", "Payment", "Redeployment", "Conditional", "Not cleared", "Overdue conditions"] + [f"No: {i + 1}" for i in range(12)] + [f"Missing: {t}" for t in s.item_labels]
+    headers = ["Unit", "Total", "Enumerators", "Supervisors", "Draft", "In certification", "Approved", "Cleared", "Payment", "Redeployment", "Conditional", "Not cleared", "Overdue conditions"] + [f"No: {i + 1}" for i in range(12)] + [f"Missing: {t}" for t in s.item_labels]
     def row(x: ExitSummaryRow):
         return [x.label, x.total, x.enumerators, x.supervisors, x.draft, x.submitted, x.national_signed, x.cleared, x.cleared_payment, x.cleared_redeployment, x.conditional, x.not_cleared, x.overdue_conditions] + x.checklist_no + x.items_missing
     title = "Field Exit Protocol - National summary" if s.level == "national" else f"Field Exit Protocol - {s.title} summary"
