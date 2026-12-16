@@ -161,10 +161,7 @@ export default function ExitCheckoutFormPage() {
 
       <Card title="A. Field staff details" className="mb-4">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Field label="Name of field staff"><input className="input" list="team-staff" disabled={ro} value={form.staff_name} onChange={(e) => {
-            const person = people.find((p) => p.name === e.target.value);
-            upd({ staff_name: e.target.value, ...(person ? { login_id: person.login_id ?? "" } : {}) });
-          }} /><datalist id="team-staff">{people.map((p, i) => <option key={i} value={p.name}>{[p.ea_code, p.login_id].filter(Boolean).join(" · ")}</option>)}</datalist></Field>
+          <TeamPicker label="Team (supervisory area)" teams={teams.data ?? []} value={form.team_id} disabled={ro || !form.district_id} onChange={changeTeam} />
           <Field label="Login ID"><input className="input" disabled={ro} value={form.login_id ?? ""} onChange={(e) => upd({ login_id: e.target.value })} /></Field>
           <Field label="Role"><select className="input" disabled={ro} value={form.role} onChange={(e) => upd({ role: e.target.value as CheckoutIn["role"] })}><option value="ENUMERATOR">Enumerator</option><option value="SUPERVISOR">Supervisor</option></select></Field>
           <Field label="District">
@@ -173,7 +170,10 @@ export default function ExitCheckoutFormPage() {
               {districts.data?.filter((d) => !user?.district_ids || user.district_ids.includes(d.id)).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
           </Field>
-          <TeamPicker label="Team (supervisory area)" teams={teams.data ?? []} value={form.team_id} disabled={ro || !form.district_id} onChange={changeTeam} />
+          <Field label="Name of field staff"><input className="input" list="team-staff" disabled={ro} value={form.staff_name} onChange={(e) => {
+            const person = people.find((p) => p.name === e.target.value);
+            upd({ staff_name: e.target.value, ...(person ? { login_id: person.login_id ?? "" } : {}) });
+          }} /><datalist id="team-staff">{people.map((p, i) => <option key={i} value={p.name}>{[p.ea_code, p.login_id].filter(Boolean).join(" · ")}</option>)}</datalist></Field>
           {form.team_id && <OpenIncidentsWarning teamId={form.team_id} />}
           {byEa ? (
             <div className="col-span-2 md:col-span-4">

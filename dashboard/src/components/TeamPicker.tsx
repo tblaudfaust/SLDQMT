@@ -49,7 +49,7 @@ export function TeamPicker({ label, teams, value, disabled, onChange }: { label:
       <input
         ref={input} id={id} className="input pr-8" role="combobox" aria-expanded={open} aria-controls={`${id}-list`} aria-autocomplete="list"
         aria-activedescendant={open && options.length ? `${id}-${at}` : undefined} autoComplete="off" disabled={disabled}
-        placeholder="Search by SA code" title={chosen && text(chosen)} value={typed ?? (chosen ? text(chosen) : "")}
+        placeholder={disabled ? "" : "Search by SA code"} title={chosen && text(chosen)} value={typed ?? (chosen ? text(chosen) : "")}
         onFocus={show} onClick={show} onBlur={close}
         onChange={(e) => { setOpen(true); setTyped(e.target.value); setAt(0); }}
         onKeyDown={(e) => {
