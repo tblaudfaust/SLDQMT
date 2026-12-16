@@ -224,7 +224,8 @@ export default function ExitCheckoutFormPage() {
           </tbody>
         </table>
         )}
-        <div className="mt-3"><Field label="Comment on the integrity, conduct and attitude of the enumerator"><textarea className="input" rows={2} disabled={ro} value={form.enumerator_conduct ?? ""} onChange={(e) => upd({ enumerator_conduct: e.target.value })} /></Field></div>
+        {/* no longer asked (item 12 covers it per EA); shown only where an earlier check-out has one */}
+        {c?.enumerator_conduct && <div className="mt-3"><Field label="Comment on the integrity, conduct and attitude of the enumerator"><textarea className="input" rows={2} disabled={ro} value={form.enumerator_conduct ?? ""} onChange={(e) => upd({ enumerator_conduct: e.target.value })} /></Field></div>}
       </Card>
 
       <Card title="C. Supervisor final sync and retrieval of tablet and accessories" className="mb-4">

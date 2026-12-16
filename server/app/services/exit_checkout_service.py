@@ -483,11 +483,12 @@ def _workload_sheets(o: CheckoutOut) -> list[report_service.Sheet]:
         by = {c.n: c for c in checklist}
         return [[n, text, "X" if n in by and by[n].answer == "YES" else "", "X" if n in by and by[n].answer == "NO" else "", by[n].remarks if n in by else ""] for n, text in CHECKLIST]
 
-    conduct = ["", "Comment on the integrity, conduct and attitude of the enumerator", "", "", o.enumerator_conduct or ""]
+    # no longer asked on the form (item 12 covers it): printed only where an earlier check-out has one
+    conduct = [["", "Comment on the integrity, conduct and attitude of the enumerator", "", "", o.enumerator_conduct]] if o.enumerator_conduct else []
     if not o.ea_checklists:
-        return [report_service.Sheet("B. Workload completion", headers, rows(o.checklist) + [conduct])]
+        return [report_service.Sheet("B. Workload completion", headers, rows(o.checklist) + conduct)]
     out = [report_service.Sheet(f"B. EA {e.code}", headers, [["", e.name, "", "", ""]] + rows(e.checklist)) for e in o.ea_checklists]
-    return out + [report_service.Sheet("B. Enumerator conduct", headers, [conduct])]
+    return out + ([report_service.Sheet("B. Enumerator conduct", headers, conduct)] if conduct else [])
 
 
 def export_checkout(db: Session, user: User, checkout_id: int) -> report_service.Report:
