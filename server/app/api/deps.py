@@ -27,6 +27,9 @@ def get_current_user(
     user = db.get(User, int(payload["sub"]))
     if user is None or not user.active:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User inactive")
+    # DQM staff start with a shared default password: until they choose their own, only the /auth endpoints answer
+    if user.must_change_password and user.tier and "/auth/" not in request.url.path:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Change your password first")
     request.state.permissions = effective_permissions(db, user)
     request.state.ip = request.client.host if request.client else None
     return user

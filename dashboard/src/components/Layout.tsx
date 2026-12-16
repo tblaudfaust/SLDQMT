@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { AlertTriangle, BarChart3, CalendarCheck, ClipboardCheck, ListChecks, ClipboardList, FileText, FolderDown, KeyRound, Lock, LogOut, Settings, Smartphone, Users, ScrollText, Database, Map, GraduationCap } from "lucide-react";
@@ -24,6 +25,7 @@ const roleLabel: Record<string, string> = {
 
 export default function Layout() {
   const { user, logout, can, refreshUser } = useAuth();
+  const qc = useQueryClient();
   const [changePw, setChangePw] = useState(false);
   const isNational = user?.role === "NATIONAL_DQM" || user?.role === "ADMIN";
   const isRegionalUp = isNational || user?.role === "REGIONAL";
@@ -107,11 +109,11 @@ export default function Layout() {
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <main className="flex-1 p-6">
-          <Outlet />
+          {!user?.must_change_password && <Outlet />}
         </main>
         <SiteFooter tone="light" className="bg-white" />
       </div>
-      {(changePw || user?.must_change_password) && <ChangePasswordDialog forced={!!user?.must_change_password} onClose={() => { setChangePw(false); if (user?.must_change_password) void refreshUser(); }} />}
+      {(changePw || user?.must_change_password) && <ChangePasswordDialog forced={!!user?.must_change_password} onClose={() => { setChangePw(false); if (user?.must_change_password) void refreshUser().then(() => qc.invalidateQueries()); }} />}
     </div>
   );
 }

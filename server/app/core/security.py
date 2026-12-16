@@ -49,3 +49,11 @@ def hash_refresh_token(token: str) -> str:
 
 def refresh_token_expiry() -> datetime:
     return datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+
+
+PASSWORD_RULE = "Use at least 8 characters, with a capital letter, a small letter, a number and a symbol"
+
+
+def is_complex(password: str) -> bool:
+    """The rule for a password a user chooses; a temporary one set by an administrator only needs the length."""
+    return len(password) >= 8 and all(any(test(c) for c in password) for test in (str.isupper, str.islower, str.isdigit, lambda c: not c.isalnum() and not c.isspace()))

@@ -7,6 +7,7 @@ import pytest
 from tests.conftest import auth, login
 
 PW = "Password123"
+OWN = "My-own-456"
 FRAME = (
     "Region,District Code,District,SA Code,SA Name,Chiefdom,Supervisor,Enumerator,EA Code\n"
     "Southern,41,Bo,41101001,SA one,Badjia,Sup A,Enum A,411010120012\n"
@@ -40,7 +41,25 @@ def staff(client, admin):
     assert r.status_code == 200, r.text
     res = upload(client, admin, USERS)
     assert res["created"] == 8 and res["errors"] == []
-    return {u: auth(login(client, u, PW)["access_token"]) for u in ("nat", "reg", "lead", "deputy", *ZONAL)}
+    out = {u: auth(login(client, u, PW)["access_token"]) for u in ("nat", "reg", "lead", "deputy", *ZONAL)}
+    for h in out.values():
+        assert client.post("/api/v1/auth/change-password", json={"current_password": PW, "new_password": OWN}, headers=h).status_code == 204
+    return out
+
+
+def test_default_password_must_be_replaced_by_a_complex_one(client, admin):
+    upload(client, admin, HEAD + "john.jones,StartHere,John Jones,,NATIONAL_DQM,,,,National,National Super User\n")
+    d = login(client, "John.Jones", "StartHere")
+    h = auth(d["access_token"])
+    assert d["user"]["must_change_password"] is True
+    r = client.get("/api/v1/dqm-reports", headers=h)
+    assert r.status_code == 403 and r.json()["detail"] == "Change your password first"
+    assert client.get("/api/v1/auth/me", headers=h).status_code == 200
+    for weak in ("Sh0rt-a", "alllower-123", "ALLUPPER-123", "NoNumber-here", "NoSymbol123", "StartHere-1", "StartHere"):
+        assert client.post("/api/v1/auth/change-password", json={"current_password": "StartHere", "new_password": weak}, headers=h).status_code in (400, 422), weak
+    assert client.post("/api/v1/auth/change-password", json={"current_password": "StartHere", "new_password": OWN}, headers=h).status_code == 204
+    assert client.get("/api/v1/dqm-reports", headers=h).status_code == 200
+    assert login(client, "john.jones", OWN)["user"]["must_change_password"] is False
 
 
 def report(client, h, **over):
@@ -72,6 +91,7 @@ def test_a_replacement_zonal_officer_sees_the_chiefdoms_earlier_reports(client, 
     old = report(client, staff["z1"])
     upload(client, admin, HEAD + f"z1b,{PW},New Badjia,,DISTRICT_DQM,Bo,,41101,Zonal,Zonal DQM BO\n")
     h = auth(login(client, "z1b", PW)["access_token"])
+    assert client.post("/api/v1/auth/change-password", json={"current_password": PW, "new_password": OWN}, headers=h).status_code == 204
     assert [r["id"] for r in client.get("/api/v1/dqm-reports", headers=h).json()] == [old["id"]]
     assert client.put(f"/api/v1/dqm-reports/{old['id']}", json={"report_date": date.today().isoformat(), "period": "ENUMERATION", "day_number": 2}, headers=h).status_code == 403
 
@@ -111,7 +131,7 @@ def test_update_changes_area_but_not_password_and_editing_keeps_the_chiefdom(cli
     res = upload(client, admin, row, update="true")
     assert (res["updated"], res["created"]) == (1, 0)
     assert upload(client, admin, row, update="true")["updated"] == 0  # repeating the file changes nothing
-    me = login(client, "z1", PW)["user"]
+    me = login(client, "z1", OWN)["user"]
     assert me["full_name"] == "Zonal Moved" and [s["chiefdom"] for s in me["scopes"]] == ["Bagbo"] and me["tier"] == "Zonal"
     assert upload(client, admin, HEAD + f"admin,{PW},Taken over,,DISTRICT_DQM,Bo,,,,\n", update="true")["skipped"] == 1
     body = {"full_name": "Renamed", "district_ids": [s["district_id"] for s in me["scopes"]], "region_ids": []}

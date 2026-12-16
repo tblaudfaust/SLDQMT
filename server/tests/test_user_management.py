@@ -67,8 +67,8 @@ def test_bulk_import(client, admin, geo):
 
 def test_self_service_change_password(client, users):  # noqa: F811
     assert client.post("/api/v1/auth/change-password", json={"current_password": "wrong", "new_password": "Another123"}, headers=users["war"]).status_code == 400
-    assert client.post("/api/v1/auth/change-password", json={"current_password": "Password123", "new_password": "Another123"}, headers=users["war"]).status_code == 204
-    assert client.post("/api/v1/auth/login", json={"username": "dqm.war", "password": "Another123"}).status_code == 200
+    assert client.post("/api/v1/auth/change-password", json={"current_password": "Password123", "new_password": "Another-123"}, headers=users["war"]).status_code == 204
+    assert client.post("/api/v1/auth/login", json={"username": "dqm.war", "password": "Another-123"}).status_code == 200
 
 
 def test_reset_tablet_pin(client, admin, monitor, users):  # noqa: F811

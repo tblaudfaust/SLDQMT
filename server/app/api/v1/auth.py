@@ -7,10 +7,12 @@ from sqlalchemy.orm import Session
 from app.api.deps import audit, get_current_user
 from app.core.config import settings
 from app.core.security import (
+    PASSWORD_RULE,
     create_access_token,
     generate_refresh_token,
     hash_password,
     hash_refresh_token,
+    is_complex,
     refresh_token_expiry,
     verify_password,
 )
@@ -119,6 +121,10 @@ def change_password(body: ChangePasswordIn, request: Request, db: Session = Depe
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is incorrect")
     if body.current_password == body.new_password:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose a different password")
+    if not is_complex(body.new_password):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, PASSWORD_RULE)
+    if body.current_password.lower() in body.new_password.lower():
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The new password must not contain the current one")
     user.password_hash = hash_password(body.new_password)
     user.must_change_password = False
     audit(db, user, "auth.change_password", "user", user.id, None, request)

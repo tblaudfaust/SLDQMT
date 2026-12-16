@@ -4,6 +4,8 @@ import { ApiError, api } from "../api/client";
 import { ErrorBox } from "./ui";
 import { useAuth } from "../auth/AuthContext";
 
+const complex = (p: string) => p.length >= 8 && /\p{Lu}/u.test(p) && /\p{Ll}/u.test(p) && /\p{Nd}/u.test(p) && /[^\p{L}\p{N}\s]/u.test(p);
+
 /** Self-service password change for the signed-in user. */
 export default function ChangePasswordDialog({ onClose, forced = false }: { onClose: () => void; forced?: boolean }) {
   const [current, setCurrent] = useState("");
@@ -22,11 +24,12 @@ export default function ChangePasswordDialog({ onClose, forced = false }: { onCl
         ) : (
           <div className="space-y-3">
             <input className="input" type="password" placeholder="Current password" value={current} onChange={(e) => setCurrent(e.target.value)} />
-            <input className="input" type="password" placeholder="New password (min 8)" value={next} onChange={(e) => setNext(e.target.value)} />
+            <input className="input" type="password" placeholder="New password" value={next} onChange={(e) => setNext(e.target.value)} />
             <input className="input" type="password" placeholder="Repeat new password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+            {next && !complex(next) && <p className="text-sm text-red-700">Use at least 8 characters, with a capital letter, a small letter, a number and a symbol.</p>}
             {next && confirm && next !== confirm && <p className="text-sm text-red-700">The new passwords do not match.</p>}
             <ErrorBox error={change.error instanceof ApiError ? change.error.message : change.error} />
-            <div className="flex justify-end gap-2">{!forced && <button className="btn-outline" onClick={onClose}>Cancel</button>}<button className="btn-primary" disabled={!current || next.length < 8 || next !== confirm || change.isPending} onClick={() => change.mutate()}>Change password</button></div>
+            <div className="flex justify-end gap-2">{!forced && <button className="btn-outline" onClick={onClose}>Cancel</button>}<button className="btn-primary" disabled={!current || !complex(next) || next !== confirm || change.isPending} onClick={() => change.mutate()}>Change password</button></div>
           </div>
         )}
       </div>

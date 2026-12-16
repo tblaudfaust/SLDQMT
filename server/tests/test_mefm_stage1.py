@@ -98,8 +98,8 @@ def test_active_dates_and_forced_password_change(client, admin, geo):
     d = login(client, "me.now", "Password123")
     assert d["user"]["must_change_password"] is True
     h = auth(d["access_token"])
-    assert client.post("/api/v1/auth/change-password", json={"current_password": "Password123", "new_password": "NewSecret456"}, headers=h).status_code == 204
-    assert login(client, "me.now", "NewSecret456")["user"]["must_change_password"] is False
+    assert client.post("/api/v1/auth/change-password", json={"current_password": "Password123", "new_password": "NewSecret-456"}, headers=h).status_code == 204
+    assert login(client, "me.now", "NewSecret-456")["user"]["must_change_password"] is False
     # an administrator's password reset forces a change again; the CSV import sets the flag and the dates
     uid = d["user"]["id"]
     assert client.post(f"/api/v1/admin/users/{uid}/reset-password", json={"password": "Temporary789"}, headers=admin).status_code == 200
