@@ -202,6 +202,22 @@ def test_the_post_of_the_officer_is_kept_with_the_signature(client, chain):  # n
     assert shown() == "Regional Lead EASTERN"
 
 
+def test_recipients_carry_the_names_of_the_accounts(client, admin, chain):  # noqa: F811
+    from app.db.session import SessionLocal
+    from app.models import User
+
+    cid = client.post("/api/v1/exit-checkouts", json=checkout_body(), headers=chain["zonal"]).json()["id"]
+    got = lambda: {x["title"]: x["people"] for x in client.get(f"/api/v1/exit-checkouts/{cid}", headers=chain["zonal"]).json()["recipients"]}  # noqa: E731
+    assert got() == {"District Statistician (DS)": ["Name of ds"], "National Data Quality Manager": [], "National Field Coordinator": ["Name of nfc"]}  # not the DS of the other district
+    with SessionLocal() as db:
+        db.get(User, client.get("/api/v1/auth/me", headers=chain["national"]).json()["id"]).designation = "National Data Quality Manager"
+        db.get(User, client.get("/api/v1/auth/me", headers=chain["ds"]).json()["id"]).active = False
+        db.commit()
+    assert got()["District Statistician (DS)"] == [] and len(got()["National Data Quality Manager"]) == 1
+    for fmt in ("xlsx", "pdf"):
+        assert client.get(f"/api/v1/exit-checkouts/{cid}/export", params={"format": fmt}, headers=chain["zonal"]).status_code == 200
+
+
 def test_markup_in_a_name_does_not_break_the_pdf(client, chain):  # noqa: F811
     cid = client.post("/api/v1/exit-checkouts", json=checkout_body(staff_name="A & B <b"), headers=chain["zonal"]).json()["id"]
     approve(client, chain, cid)

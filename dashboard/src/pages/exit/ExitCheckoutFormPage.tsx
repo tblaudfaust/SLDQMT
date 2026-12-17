@@ -297,7 +297,7 @@ export default function ExitCheckoutFormPage() {
         )}
         <div className="mt-4 border-t border-slate-100 pt-3 text-sm">
           <div className="mb-1 font-semibold text-slate-700">Approval reports sent to</div>
-          <ul className="space-y-1">{opts.recipients.map((x) => <li key={x}>{x} {c?.approved_at && <span className="text-green-700">· sent {fmt(c.approved_at)}</span>}</li>)}</ul>
+          <ul className="space-y-1">{(c?.recipients ?? opts.recipients.map((title) => ({ title, people: [] as string[] }))).map((x) => <li key={x.title}>{x.title}{x.people.length > 0 && <b>: {x.people.join(", ")}</b>} {c?.approved_at && <span className="text-green-700">· sent {fmt(c.approved_at)}</span>}</li>)}</ul>
         </div>
       </Card>
 

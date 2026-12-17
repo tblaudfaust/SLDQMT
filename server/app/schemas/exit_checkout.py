@@ -140,6 +140,11 @@ class ReturnIn(BaseModel):
     staff: list[str] | None = None  # keys of the people to return; none = the whole check-out
 
 
+class Recipient(BaseModel):
+    title: str
+    people: list[str] = []  # the accounts that hold the post, for this district
+
+
 class CheckoutOut(BaseModel):
     id: int
     district_id: int
@@ -171,6 +176,7 @@ class CheckoutOut(BaseModel):
     return_reason: str | None
     staff: list[CertifiedPerson] = []  # everybody this certification covers, once certified
     split_from: int | None = None
+    recipients: list[Recipient] = []
     payment: str | None = None  # QUALIFIED, ON_HOLD, IN_CERTIFICATION
     waiting_for: list[str] = []  # the steps that can sign now
     can_confirm: bool = False  # the reader's own step is one of them

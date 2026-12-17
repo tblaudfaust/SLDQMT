@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.models import CheckoutStatus, ClearanceDecision, District, EnumerationArea, Enumerator, ExitCheckout, Region, StaffRole, Supervisor, Team, User
+from app.models import CheckoutStatus, ClearanceDecision, District, EnumerationArea, Enumerator, ExitCheckout, Region, StaffRole, Supervisor, Team, User, UserScope
 from app.models.user import Role
 from app.schemas.exit_checkout import (
     APPROVALS,
@@ -16,6 +16,7 @@ from app.schemas.exit_checkout import (
     ITEMS,
     OLD_APPROVALS,
     RECIPIENTS,
+    Recipient,
     ApprovalRow,
     ChecklistRow,
     CheckoutIn,
@@ -96,6 +97,19 @@ def _certified(db: Session, r: ExitCheckout) -> list[dict]:
     return [{**p, "key": (k := exit_staff.key(p)), "has_no": k in no, "payment": own.get(p["returned_to"]) if p.get("returned_to") else exit_staff.person_payment(r, k in no)} for p in people]
 
 
+def recipients(db: Session, d: District | None) -> list[Recipient]:
+    """Who the approved report is for. The names are those of the active accounts holding the post: the District
+    Statistician of this district, the National Field Coordinator, and the National DQM account with that designation."""
+    active = select(User.full_name).where(User.active.is_(True)).order_by(User.full_name)
+    here = select(UserScope.user_id).where(or_(UserScope.district_id == d.id, UserScope.region_id == d.region_id)) if d else []
+    names = (
+        active.where(User.role == Role.DISTRICT_STATISTICIAN, User.id.in_(here)),
+        active.where(User.role == Role.NATIONAL_DQM, func.lower(User.designation) == RECIPIENTS[1].lower()),
+        active.where(User.role == Role.NATIONAL_FC),
+    )
+    return [Recipient(title=t, people=db.execute(q).scalars().all()) for t, q in zip(RECIPIENTS, names)]
+
+
 def to_out(db: Session, r: ExitCheckout, user: User | None = None, geo=None) -> CheckoutOut:
     districts, regions, teams = geo or _geo(db)
     d = districts.get(r.district_id)
@@ -106,7 +120,7 @@ def to_out(db: Session, r: ExitCheckout, user: User | None = None, geo=None) -> 
         data[f] = _loads(getattr(r, f), model)
     _with_posts(db, data["approvals"])
     data.update(district=d.name if d else "", region_id=reg.id if reg else None, region=reg.name if reg else "", team=f"{t.code} {t.name}" if t else None, waiting_for=waiting_for(r),
-                staff=_certified(db, r) if r.status != CheckoutStatus.DRAFT else [], payment=exit_staff.payment(r))
+                staff=_certified(db, r) if r.status != CheckoutStatus.DRAFT else [], payment=exit_staff.payment(r), recipients=recipients(db, d))
     if user is not None:
         perms = effective_permissions(db, user)
         data.update(can_confirm="exit_checkouts.confirm" in perms and step_of(user) in data["waiting_for"], can_return=_may_return(r, user, perms))
@@ -724,7 +738,7 @@ def export_checkout(db: Session, user: User, checkout_id: int) -> report_service
             [text, approvals[code].name if approvals.get(code) else "", approvals[code].designation if approvals.get(code) else "", approvals[code].comment if approvals.get(code) else "", approvals[code].signed_on.isoformat() if approvals.get(code) and approvals[code].signed_on else ""]
             for code, text in [*APPROVALS, *[x for x in OLD_APPROVALS if approvals.get(x[0]) and approvals[x[0]].name]]
         ]),
-        report_service.Sheet("Approval report sent to", ["Recipient", "Sent on"], [[x, o.approved_at.date().isoformat() if o.approved_at else ""] for x in RECIPIENTS]),
+        report_service.Sheet("Approval report sent to", ["Recipient", "Name", "Sent on"], [[x.title, "\n".join(x.people), o.approved_at.date().isoformat() if o.approved_at else ""] for x in o.recipients]),
         report_service.Sheet("D. Clearance", ["Decision and approval by Director, Data Science Division", "Value"], [
             [label, "X" if o.decision and o.decision.value == code else ""] for code, label in DECISIONS.items()
         ] + [["Outstanding issues or conditions", f(o.outstanding_issues)], ["Deadline for resolving outstanding issues", o.deadline.isoformat() if o.deadline else ""], ["Decided by", f(o.decided_name)], ["Recorded", report_service._fmt(o.decided_at)]]),

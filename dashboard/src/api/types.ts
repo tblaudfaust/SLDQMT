@@ -470,6 +470,7 @@ export interface Checkout extends CheckoutIn {
   approved_at: string | null;
   staff: CertifiedPerson[];
   split_from: number | null;
+  recipients: { title: string; people: string[] }[];
   payment: PaymentState | null;
   returned_name: string | null;
   returned_at: string | null;
