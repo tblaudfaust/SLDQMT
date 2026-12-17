@@ -48,6 +48,7 @@ def test_payment_report(client, admin, chain, users):  # noqa: F811
     x = rep["rows"][1]
     assert (x["login_id"], x["ea_code"], x["checkout_id"], x["payment"]) == ("PHC2026-000002", EA1, cid, "QUALIFIED") and x["phone"] and x["sa_code"] and x["approved_at"]
     assert [a["role"] for a in x["approvals"]] == ["ZONAL_DQM", "DISTRICT_DQM", "DEPUTY_DQM", "REGIONAL_DQM"]
+    assert [a["designation"] for a in x["approvals"]][0] == "Zonal Data Quality Manager"  # no post on the account: the step signed
     # an officer's link: the staff that officer signed for
     by = client.get(URL, params={"officer_id": zonal, "payment": "ALL"}, headers=chain["nfc"]).json()
     assert by["total"] == 3 and by["officer"] == "District DQM WAU (Zonal Data Quality Manager)"
@@ -176,6 +177,29 @@ def test_the_supervisor_returned_alone(client, admin, chain, users):  # noqa: F8
     assert all(p["has_no"] for p in staff)
     r = post(client, chain["lead"], two, "return", reason="Item 2", staff=[p["key"] for p in staff]).json()
     assert r["status"] == "DRAFT" and r["staff"] == []
+
+
+def test_the_post_of_the_officer_is_kept_with_the_signature(client, chain):  # noqa: F811
+    from app.db.session import SessionLocal
+    from app.models import ExitCheckout, User
+
+    def post_of_zonal(value):
+        with SessionLocal() as db:
+            db.get(User, zonal).designation = value
+            db.commit()
+
+    shown = lambda: client.get(URL, headers=chain["ds"]).json()["rows"][0]["approvals"][0]["designation"]  # noqa: E731
+    zonal = client.get("/api/v1/auth/me", headers=chain["zonal"]).json()["id"]
+    post_of_zonal("Zonal DQM KENEMA")
+    cid = client.post("/api/v1/exit-checkouts", json=checkout_body(), headers=chain["zonal"]).json()["id"]
+    approve(client, chain, cid)
+    post_of_zonal("Regional Lead EASTERN")
+    assert shown() == "Zonal DQM KENEMA"
+    with SessionLocal() as db:  # signed before the post was kept
+        r = db.get(ExitCheckout, cid)
+        r.approvals = r.approvals.replace('"designation": "Zonal DQM KENEMA"', '"designation": ""')
+        db.commit()
+    assert shown() == "Regional Lead EASTERN"
 
 
 def test_markup_in_a_name_does_not_break_the_pdf(client, chain):  # noqa: F811

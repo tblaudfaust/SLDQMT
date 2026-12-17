@@ -274,7 +274,7 @@ export default function ExitCheckoutFormPage() {
               return (
                 <tr key={role} className={clsx(c?.waiting_for.includes(role) && "bg-amber-50")}>
                   <td>{i < opts.approvals.length ? `${i + 1}. ` : ""}{text}</td>
-                  <td>{a.name && a.signed_by ? <Link className="font-medium text-navy underline" to={`/dqm/exit/payment?officer=${a.signed_by}&payment=ALL`}>{a.name}</Link> : a.name || (mine ? <span className="text-slate-500">{user?.full_name}</span> : c?.waiting_for.includes(role) ? <span className="text-amber-800">Waiting</span> : "")}</td>
+                  <td>{a.name && a.signed_by ? <Link className="font-medium text-navy underline" to={`/dqm/exit/payment?officer=${a.signed_by}&payment=ALL`}>{a.name}<div className="text-xs font-normal text-slate-500">{a.designation}</div></Link> : a.name || (mine ? <span className="text-slate-500">{user?.full_name}</span> : c?.waiting_for.includes(role) ? <span className="text-amber-800">Waiting</span> : "")}</td>
                   <td>{mine ? <input aria-label={`${text}: comment`} className={cell} value={a.comment} onChange={(e) => setApproval(role, { comment: e.target.value })} /> : a.comment}</td>
                   <td className="whitespace-nowrap">{a.signed_by || c?.status !== "DRAFT" ? fmtDate(a.signed_on) : ""}</td>
                 </tr>

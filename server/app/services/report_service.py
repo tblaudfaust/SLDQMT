@@ -5,9 +5,11 @@ numbers always match the dashboard for the same filters."""
 import io
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from xml.sax.saxutils import escape
 
 from openpyxl import Workbook
+from openpyxl.drawing.image import Image as SheetImage
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from reportlab.graphics.barcode.qr import QrCodeWidget
@@ -16,7 +18,7 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -36,6 +38,7 @@ REPORT_KINDS = {
 }
 
 
+LOGO = Path(__file__).resolve().parent.parent / "data" / "census-logo.png"
 PDF_MAX_COLUMNS = 18  # wider tables are left to the Excel export
 
 
@@ -244,6 +247,11 @@ def to_xlsx(report: Report) -> bytes:
         ws = wb.create_sheet(sheet.name[:31])
         ws.append([report.title])
         ws["A1"].font = Font(bold=True, size=14)
+        ws["A1"].alignment = Alignment(vertical="center", indent=8)  # room for the logo
+        ws.row_dimensions[1].height = 54
+        logo = SheetImage(str(LOGO))
+        logo.width = logo.height = 68
+        ws.add_image(logo, "A1")
         ws.append([f"Generated {report.generated_at.strftime('%Y-%m-%d %H:%M UTC')} · Filters: {report.filters}"])
         ws.append([])
         ws.append(sheet.headers)
@@ -271,9 +279,12 @@ def to_pdf(report: Report) -> bytes:
         title=report.title,
     )
     styles = getSampleStyleSheet()
-    story = [
-        Paragraph(escape(f"SLPHC 2026 · {report.title}"), styles["Title"]),
+    heading = [
+        Paragraph(escape(f"SLPHC 2026 · {report.title}"), styles["Title"].clone("left", alignment=0)),
         Paragraph(escape(f"Generated {report.generated_at.strftime('%Y-%m-%d %H:%M UTC')} · Filters: {report.filters}"), styles["Normal"]),
+    ]
+    story = [
+        Table([[Image(str(LOGO), 26 * mm, 26 * mm), heading]], colWidths=[30 * mm, pagesize[0] - 54 * mm], style=[("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (0, 0), 0)], hAlign="LEFT"),
         Spacer(1, 6 * mm),
     ]
     if report.url:
@@ -322,7 +333,7 @@ def to_pdf(report: Report) -> bytes:
         canvas.saveState()
         canvas.setFont("Helvetica", 8)
         canvas.drawRightString(pagesize[0] - 12 * mm, 8 * mm, f"Page {doc_.page}")
-        canvas.drawString(12 * mm, 8 * mm, "SLPHC 2026 Field Monitor Error Follow-up")
+        canvas.drawString(12 * mm, 8 * mm, "SLPHC 2026 Field Exit Protocol" if report.kind.startswith("exit_") else "SLPHC 2026 Field Monitor Error Follow-up")
         canvas.restoreState()
 
     doc.build(story, onFirstPage=footer, onLaterPages=footer)

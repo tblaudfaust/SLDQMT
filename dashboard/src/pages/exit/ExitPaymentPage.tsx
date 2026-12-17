@@ -7,7 +7,7 @@ import type { District, Named, PaymentState, StaffReport, StaffReportRow } from 
 import { useAuth } from "../../auth/AuthContext";
 import QrDialog from "../../components/QrDialog";
 import { Card, Empty, ErrorBox, Field, Spinner } from "../../components/ui";
-import { PAYMENT_LABEL, PaymentPill, STEP_SHORT } from "./ExitCheckoutsPage";
+import { PAYMENT_LABEL, PaymentPill } from "./ExitCheckoutsPage";
 
 const PAGE = 100;
 
@@ -38,14 +38,17 @@ export default function ExitPaymentPage() {
   // the link carries the filters, so the person who scans it sees the same list (within their own area)
   const link = `${window.location.origin}/dqm/exit/payment${qs({ district_id: filters.district_id, region_id: filters.region_id, officer: filters.officer_id, payment: payment === "QUALIFIED" ? "" : payment })}`;
   const phone = (n: string | null) => n && <a className="text-navy" href={`tel:${n}`}>{n}</a>;
-  const officers = (x: StaffReportRow) => x.approvals.map((a) => <div key={a.role} className="py-0.5 md:whitespace-nowrap md:py-0"><span className="text-slate-500">{STEP_SHORT[a.role] ?? a.role}:</span> <button className="text-navy underline" onClick={() => set({ officer: String(a.signed_by), payment: "ALL", search: "" })}>{a.name}</button></div>);
+  const officers = (x: StaffReportRow) => x.approvals.map((a) => <div key={a.role} className="py-0.5 md:whitespace-nowrap"><button className="text-navy underline" onClick={() => set({ officer: String(a.signed_by), payment: "ALL", search: "" })}>{a.name}</button><div className="text-slate-500">{a.designation}</div></div>);
 
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <Link to="/dqm/exit" className="text-sm text-navy">← Field exit protocol</Link>
-          <h1 className="text-2xl font-bold">Payment report</h1>
+        <div className="flex items-center gap-3">
+          <img src="/census-logo.png" alt="2026 Population and Housing Census" className="h-16 w-16 shrink-0" />
+          <div>
+            <Link to="/dqm/exit" className="text-sm text-navy">← Field exit protocol</Link>
+            <h1 className="text-2xl font-bold">Payment report</h1>
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
           <button className="btn-outline" onClick={() => setQr(true)}><QrCode size={16} /> QR code and link</button>

@@ -106,6 +106,7 @@ class ApprovalRow(BaseModel):
     comment: str = ""
     signed_on: date | None = None
     signed_by: int | None = None  # the account that signed; never taken from the form
+    designation: str = ""  # the officer's post when they signed
 
 
 class CheckoutIn(BaseModel):

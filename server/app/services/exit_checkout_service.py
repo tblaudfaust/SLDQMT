@@ -104,6 +104,7 @@ def to_out(db: Session, r: ExitCheckout, user: User | None = None, geo=None) -> 
     data = {c.key: getattr(r, c.key) for c in r.__table__.columns}
     for f, model in JSON_FIELDS.items():
         data[f] = _loads(getattr(r, f), model)
+    _with_posts(db, data["approvals"])
     data.update(district=d.name if d else "", region_id=reg.id if reg else None, region=reg.name if reg else "", team=f"{t.code} {t.name}" if t else None, waiting_for=waiting_for(r),
                 staff=_certified(db, r) if r.status != CheckoutStatus.DRAFT else [], payment=exit_staff.payment(r))
     if user is not None:
@@ -172,7 +173,16 @@ def _set_approvals(r: ExitCheckout, rows: list[ApprovalRow]) -> None:
 
 
 def _signature(user: User, step: str, comment: str | None) -> ApprovalRow:
-    return ApprovalRow(role=step, name=user.full_name, comment=(comment or "").strip(), signed_on=date.today(), signed_by=user.id)
+    return ApprovalRow(role=step, name=user.full_name, comment=(comment or "").strip(), signed_on=date.today(), signed_by=user.id, designation=user.designation or STEP_NAMES[step])
+
+
+def _with_posts(db: Session, rows: list[ApprovalRow]) -> None:
+    """Signatures from before the designation was kept with them: the officer's post now, or the step they signed."""
+    old = [a for a in rows if a.signed_by and not a.designation]
+    if old:
+        posts = dict(db.execute(select(User.id, User.designation).where(User.id.in_({a.signed_by for a in old}))).all())
+        for a in old:
+            a.designation = posts.get(a.signed_by) or STEP_NAMES.get(a.role, "")
 
 
 def _apply(r: ExitCheckout, body: CheckoutIn, district_id: int) -> None:
@@ -524,6 +534,7 @@ def staff_report(db: Session, user: User, district_id: int | None = None, region
                 **{**p, "role": StaffRole(p["role"])}, checkout_id=r.id, sa_code=t.code if t else None, sa_name=t.name if t else None, district=d.name if d else "",
                 region=regions[d.region_id].name if d and d.region_id in regions else "", payment=mine, approved_at=r.approved_at, approvals=signed,
             ))
+    _with_posts(db, list({id(a): a for x in rows for a in x.approvals}.values()))
     counts = {k: sum(1 for x in rows if x.payment == k) for k in exit_staff.PAYMENT_NAMES}
     if payment:
         rows = [x for x in rows if x.payment == payment]
@@ -548,16 +559,15 @@ def export_staff_report(db: Session, user: User, fmt: str, query: str, **filters
     day = lambda v: v.date().isoformat() if v else ""  # noqa: E731
     sign = lambda x, step: next((a for a in x.approvals if a.role == step), None)  # noqa: E731
     if fmt == "pdf":
-        short = {"ZONAL_DQM": "Zonal", "DISTRICT_DQM": "District (1)", "DEPUTY_DQM": "Deputy (2)", "REGIONAL_DQM": "Regional"}
         sheet = report_service.Sheet("Field staff", ["Full name", "PHC code", "Phone number", "District", "SA code", "EA code", "Status", "Certified and approved by"], [
             [f"{x.name}\n{x.role.value.title()}", x.login_id, x.phone, x.district, x.sa_code, x.ea_code, f"{exit_staff.PAYMENT_NAMES[x.payment]}\n{day(x.approved_at)}",
-             "\n".join(f"{short[k]}: {a.name}, {a.signed_on or ''}" for k in short if (a := sign(x, k)))] for x in rep.rows
-        ], landscape=True, widths=[22, 14, 13, 13, 11, 12, 15, 32])
+             "\n".join(f"{a.name}, {a.designation} ({a.signed_on or ''})" for k in STEP_NAMES if (a := sign(x, k)))] for x in rep.rows
+        ], landscape=True, widths=[21, 13, 12, 12, 10, 11, 14, 47])
     else:
         head = ["Full name", "Role", "PHC code", "Phone number", "Region", "District", "SA code", "SA name", "EA code", "Status", "Approved on"]
-        sheet = report_service.Sheet("Field staff", head + [h for _, n in APPROVALS for h in (n, "Signed on")], [
+        sheet = report_service.Sheet("Field staff", head + [h for _, n in APPROVALS for h in (n, "Designation", "Signed on")], [
             [x.name, x.role.value.title(), x.login_id, x.phone, x.region, x.district, x.sa_code, x.sa_name, x.ea_code, exit_staff.PAYMENT_NAMES[x.payment], day(x.approved_at),
-             *[v for k, _ in APPROVALS for a in (sign(x, k),) for v in ((a.name, a.signed_on.isoformat() if a.signed_on else "") if a else ("", ""))]] for x in rep.rows
+             *[v for k, _ in APPROVALS for a in (sign(x, k),) for v in ((a.name, a.designation, a.signed_on.isoformat() if a.signed_on else "") if a else ("", "", ""))]] for x in rep.rows
         ])
     return report_service.Report(kind="exit_staff", title=title, sheets=[sheet], generated_at=_now(), filters=f"{note} · {rep.total} staff", url=site_url(f"/dqm/exit/payment{query}"))
 
@@ -710,8 +720,8 @@ def export_checkout(db: Session, user: User, checkout_id: int) -> report_service
         report_service.Sheet("C. Final sync and retrieval", ["Item issued", "Returned", "Condition / remarks", "Final clearance status"], [
             [text, "Yes" if items.get(code) and items[code].returned else ("No" if items.get(code) and items[code].returned is False else ""), items[code].condition if items.get(code) else "", items[code].clearance if items.get(code) else ""] for code, text in ITEMS
         ] + [["Comment on the integrity, conduct and attitude of the supervisor", "", f(o.supervisor_conduct), ""]]),
-        report_service.Sheet("Certification and approval", ["Role", "Name", "Comment", "Signed on"], [
-            [text, approvals[code].name if approvals.get(code) else "", approvals[code].comment if approvals.get(code) else "", approvals[code].signed_on.isoformat() if approvals.get(code) and approvals[code].signed_on else ""]
+        report_service.Sheet("Certification and approval", ["Role", "Name", "Designation", "Comment", "Signed on"], [
+            [text, approvals[code].name if approvals.get(code) else "", approvals[code].designation if approvals.get(code) else "", approvals[code].comment if approvals.get(code) else "", approvals[code].signed_on.isoformat() if approvals.get(code) and approvals[code].signed_on else ""]
             for code, text in [*APPROVALS, *[x for x in OLD_APPROVALS if approvals.get(x[0]) and approvals[x[0]].name]]
         ]),
         report_service.Sheet("Approval report sent to", ["Recipient", "Sent on"], [[x, o.approved_at.date().isoformat() if o.approved_at else ""] for x in RECIPIENTS]),

@@ -436,7 +436,7 @@ export interface EaChecklist { code: string; name: string; checklist: ChecklistR
 export interface TeamStaff { role: StaffRole; name: string; login_id: string | null; ea_code: string | null }
 export interface TeamEa { code: string; name: string; enumerator: string | null }
 export interface ItemRow { item: string; returned: boolean | null; condition: string; clearance: string }
-export interface ApprovalRow { role: string; name: string; comment: string; signed_on: string | null; signed_by?: number | null }
+export interface ApprovalRow { role: string; name: string; comment: string; signed_on: string | null; signed_by?: number | null; designation?: string }
 
 export interface CheckoutIn {
   district_id?: number | null;
