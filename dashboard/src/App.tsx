@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { reloadIfPending } from "./appUpdate";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
@@ -22,6 +22,7 @@ import DqmReportsPage from "./pages/dqm/DqmReportsPage";
 import DqmSummaryPage from "./pages/dqm/DqmSummaryPage";
 import ExitCheckoutFormPage from "./pages/exit/ExitCheckoutFormPage";
 import ExitCheckoutsPage from "./pages/exit/ExitCheckoutsPage";
+import ExitPaymentPage from "./pages/exit/ExitPaymentPage";
 import ExitSummaryPage from "./pages/exit/ExitSummaryPage";
 import MeEvaluationsPage from "./pages/me/MeEvaluationsPage";
 import MeResultsPage from "./pages/me/MeResultsPage";
@@ -51,8 +52,12 @@ const client = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchO
 
 function RequireAuth() {
   const { user, loading } = useAuth();
+  const loc = useLocation();
+  // a scanned or clicked link opens after the sign-in; after a sign-out the next person starts at their own first page
+  const wasIn = useRef(false);
+  if (user) wasIn.current = true;
   if (loading) return <Spinner />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <Navigate to="/login" replace state={wasIn.current ? null : { from: loc.pathname + loc.search }} />;
   return <Outlet />;
 }
 
@@ -150,6 +155,7 @@ export default function App() {
                 <Route path="dqm/analytics" element={<DqmAnalyticsIndexPage />} />
                 <Route path="dqm/analytics/:level" element={<DqmAnalyticsPage />} />
                 <Route path="dqm/exit" element={<ExitCheckoutsPage />} />
+                <Route path="dqm/exit/payment" element={<ExitPaymentPage />} />
                 <Route path="dqm/exit/summary/:level" element={<ExitSummaryPage />} />
                 <Route path="dqm/exit/:id" element={<ExitCheckoutFormPage />} />
                 <Route element={<RequirePerm code="mefm.view" />}><Route path="mefm" element={<MefmHomePage />} /></Route>

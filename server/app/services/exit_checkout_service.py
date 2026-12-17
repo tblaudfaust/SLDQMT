@@ -26,10 +26,13 @@ from app.schemas.exit_checkout import (
     ExitSummary,
     ExitSummaryRow,
     ItemRow,
+    StaffReport,
+    StaffReportRow,
     TeamEa,
     TeamStaff,
 )
-from app.services import report_service
+from app.core.config import settings
+from app.services import exit_staff, report_service
 from app.services.permission_service import effective_permissions
 from app.services.scope import assigned_team_ids_for, chiefdom_codes_for, district_ids_for, in_chiefdoms
 
@@ -92,7 +95,8 @@ def to_out(db: Session, r: ExitCheckout, user: User | None = None, geo=None) -> 
     data = {c.key: getattr(r, c.key) for c in r.__table__.columns}
     for f, model in JSON_FIELDS.items():
         data[f] = _loads(getattr(r, f), model)
-    data.update(district=d.name if d else "", region_id=reg.id if reg else None, region=reg.name if reg else "", team=f"{t.code} {t.name}" if t else None, waiting_for=waiting_for(r))
+    data.update(district=d.name if d else "", region_id=reg.id if reg else None, region=reg.name if reg else "", team=f"{t.code} {t.name}" if t else None, waiting_for=waiting_for(r),
+                staff=exit_staff.covered(db, [r])[r.id] if r.status != CheckoutStatus.DRAFT else [], payment=exit_staff.payment(r))
     if user is not None:
         perms = effective_permissions(db, user)
         data.update(can_confirm="exit_checkouts.confirm" in perms and step_of(user) in data["waiting_for"], can_return=_may_return(r, user, perms))
@@ -200,13 +204,7 @@ def _need_team(db: Session, user: User, team_id: int) -> None:
 def team_staff(db: Session, user: User, team_id: int) -> list[TeamStaff]:
     """The supervisor and the enumerators (primary and support) of one SA, to fill in section A."""
     _need_team(db, user, team_id)
-    linked = {i: code for i, code in db.execute(select(EnumerationArea.enumerator_id, EnumerationArea.pop_ea_code).where(EnumerationArea.team_id == team_id, EnumerationArea.enumerator_id.is_not(None)))}
-    codes = {c for (c,) in db.execute(select(EnumerationArea.pop_ea_code).where(EnumerationArea.team_id == team_id)) if c}
-    out = [TeamStaff(role=StaffRole.SUPERVISOR, name=s.name, login_id=s.login_id) for s in db.execute(select(Supervisor).where(Supervisor.team_id == team_id, Supervisor.active.is_(True)).order_by(Supervisor.id)).scalars()]
-    for e in db.execute(select(Enumerator).where(Enumerator.team_id == team_id, Enumerator.active.is_(True)).order_by(Enumerator.external_id, Enumerator.id)).scalars():
-        prefix = (e.external_id or "")[:10]  # a post number is the EA code plus 01 (primary) or 02, 03... (support)
-        out.append(TeamStaff(role=StaffRole.ENUMERATOR, name=e.name, login_id=e.login_id, ea_code=prefix if prefix in codes else linked.get(e.id)))
-    return out
+    return [TeamStaff.model_validate(p) for p in exit_staff.register(db, {team_id})[team_id]]
 
 
 def team_eas(db: Session, user: User, team_id: int) -> list[TeamEa]:
@@ -297,6 +295,7 @@ def submit(db: Session, user: User, perms: set[str], checkout_id: int) -> ExitCh
     r.returned_name = r.returned_at = r.return_reason = None
     comment = next((a.comment for a in _loads(r.approvals, ApprovalRow) if a.role == "ZONAL_DQM"), "")
     _set_approvals(r, [_signature(user, "ZONAL_DQM", comment), *_old_rows(r)])
+    exit_staff.freeze(db, r)
     db.commit()
     db.refresh(r)
     return r
@@ -343,7 +342,7 @@ def send_back(db: Session, user: User, perms: set[str], checkout_id: int, reason
         raise HTTPException(400, "Say what must be corrected")
     _set_approvals(r, _old_rows(r))
     r.status = CheckoutStatus.DRAFT
-    r.submitted_by = r.submitted_at = r.approved_at = None
+    r.submitted_by = r.submitted_at = r.approved_at = r.staff = None
     r.returned_name, r.returned_at, r.return_reason = user.full_name, _now(), reason.strip()
     db.commit()
     db.refresh(r)
@@ -438,11 +437,85 @@ def list_checkouts(db: Session, user: User, district_id: int | None, region_id: 
                 team=f"{t.code} {t.name}" if t else None, staff_name=r.staff_name, login_id=r.login_id, role=r.role, status=r.status,
                 checklist_no=sum(1 for c in _loads(r.checklist, ChecklistRow) if c.answer == "NO"),
                 items_missing=sum(1 for i in _loads(r.items, ItemRow) if i.returned is False),
-                waiting_for=waiting_for(r), my_turn=mine in waiting_for(r) or (mine == "ZONAL_DQM" and r.returned_at is not None and r.deleted_at is None), returned=r.returned_at is not None,
+                payment=exit_staff.payment(r), waiting_for=waiting_for(r), my_turn=mine in waiting_for(r) or (mine == "ZONAL_DQM" and r.returned_at is not None and r.deleted_at is None), returned=r.returned_at is not None,
                 decision=r.decision, deadline=r.deadline, submitted_at=r.submitted_at, updated_at=r.updated_at, deleted_at=r.deleted_at,
             )
         )
     return out
+
+
+# ---- Payment report: one line per certified person ----------------------------
+
+
+def staff_report(db: Session, user: User, district_id: int | None = None, region_id: int | None = None, officer_id: int | None = None,
+                 payment: str | None = exit_staff.QUALIFIED, search: str | None = None, limit: int | None = 100, offset: int = 0) -> StaffReport:
+    """Everybody whose check-out is certified, with the officers who signed. A person on two approved check-outs is
+    listed once, with the later one. `officer_id` keeps only those that officer certified or confirmed."""
+    districts, regions, teams = _geo(db)
+    q = _scoped_query(db, user, districts, district_id, region_id).where(ExitCheckout.deleted_at.is_(None), ExitCheckout.status != CheckoutStatus.DRAFT)
+    found = [(r, p) for r in db.execute(q.order_by(ExitCheckout.approved_at.desc(), ExitCheckout.id.desc())).scalars() if (p := exit_staff.payment(r))]
+    people = exit_staff.covered(db, [r for r, _ in found])
+    needle = (search or "").strip().lower()
+    rows, seen, officer = [], set(), None
+    for r, state in found:
+        signed = [a for a in _loads(r.approvals, ApprovalRow) if a.signed_by]
+        own = next((a for a in signed if a.signed_by == officer_id), None)
+        d, t = districts.get(r.district_id), teams.get(r.team_id) if r.team_id else None
+        for p in people[r.id]:
+            if state != exit_staff.IN_CERTIFICATION and p["login_id"]:
+                if p["login_id"] in seen:
+                    continue
+                seen.add(p["login_id"])
+            if officer_id is not None:
+                if own is None:
+                    continue
+                officer = officer or f"{own.name} ({STEP_NAMES.get(own.role, own.role)})"
+            if needle and needle not in " ".join(str(x or "") for x in (p["name"], p["login_id"], p["phone"], p["ea_code"], t.code if t else "", t.name if t else "")).lower():
+                continue
+            rows.append(StaffReportRow.model_construct(
+                **{**p, "role": StaffRole(p["role"])}, checkout_id=r.id, sa_code=t.code if t else None, sa_name=t.name if t else None, district=d.name if d else "",
+                region=regions[d.region_id].name if d and d.region_id in regions else "", payment=state, approved_at=r.approved_at, approvals=signed,
+            ))
+    counts = {k: sum(1 for x in rows if x.payment == k) for k in exit_staff.PAYMENT_NAMES}
+    if payment:
+        rows = [x for x in rows if x.payment == payment]
+    rows.sort(key=lambda x: (x.region, x.district, x.sa_code or "", x.role != StaffRole.SUPERVISOR, x.ea_code or "", x.name))
+    supervisors = sum(1 for x in rows if x.role == StaffRole.SUPERVISOR)
+    return StaffReport.model_construct(rows=rows[offset:offset + limit] if limit else rows, total=len(rows), supervisors=supervisors, enumerators=len(rows) - supervisors, counts=counts, officer=officer)
+
+
+PDF_MAX_STAFF = 3000
+
+
+def export_staff_report(db: Session, user: User, fmt: str, query: str, **filters) -> report_service.Report:
+    rep = staff_report(db, user, limit=None, **filters)
+    if fmt == "pdf" and rep.total > PDF_MAX_STAFF:
+        raise HTTPException(400, f"{rep.total} staff are too many for one PDF: choose a district, or use Excel")
+    districts, regions, _ = _geo(db)
+    d, g = districts.get(filters.get("district_id")), regions.get(filters.get("region_id"))
+    place = d.name if d else g.name if g else None
+    state = exit_staff.PAYMENT_NAMES.get(filters.get("payment") or "", "Certified field staff")
+    title = " - ".join(x for x in (state, place) if x)
+    note = "; ".join(x for x in (f"certified by {rep.officer}" if rep.officer else "", f"search {filters['search']}" if filters.get("search") else "") if x) or "none"
+    day = lambda v: v.date().isoformat() if v else ""  # noqa: E731
+    sign = lambda x, step: next((a for a in x.approvals if a.role == step), None)  # noqa: E731
+    if fmt == "pdf":
+        short = {"ZONAL_DQM": "Zonal", "DISTRICT_DQM": "District (1)", "DEPUTY_DQM": "Deputy (2)", "REGIONAL_DQM": "Regional"}
+        sheet = report_service.Sheet("Field staff", ["Full name", "PHC code", "Phone number", "District", "SA code", "EA code", "Status", "Certified and approved by"], [
+            [f"{x.name}\n{x.role.value.title()}", x.login_id, x.phone, x.district, x.sa_code, x.ea_code, f"{exit_staff.PAYMENT_NAMES[x.payment]}\n{day(x.approved_at)}",
+             "\n".join(f"{short[k]}: {a.name}, {a.signed_on or ''}" for k in short if (a := sign(x, k)))] for x in rep.rows
+        ], landscape=True, widths=[22, 14, 13, 13, 11, 12, 15, 32])
+    else:
+        head = ["Full name", "Role", "PHC code", "Phone number", "Region", "District", "SA code", "SA name", "EA code", "Status", "Approved on"]
+        sheet = report_service.Sheet("Field staff", head + [h for _, n in APPROVALS for h in (n, "Signed on")], [
+            [x.name, x.role.value.title(), x.login_id, x.phone, x.region, x.district, x.sa_code, x.sa_name, x.ea_code, exit_staff.PAYMENT_NAMES[x.payment], day(x.approved_at),
+             *[v for k, _ in APPROVALS for a in (sign(x, k),) for v in ((a.name, a.signed_on.isoformat() if a.signed_on else "") if a else ("", ""))]] for x in rep.rows
+        ])
+    return report_service.Report(kind="exit_staff", title=title, sheets=[sheet], generated_at=_now(), filters=f"{note} · {rep.total} staff", url=site_url(f"/dqm/exit/payment{query}"))
+
+
+def site_url(path: str) -> str:
+    return settings.BACKEND_CORS_ORIGINS[0].rstrip("/") + path if settings.BACKEND_CORS_ORIGINS else ""
 
 
 # ---- Summaries -------------------------------------------------------------
@@ -580,8 +653,11 @@ def export_checkout(db: Session, user: User, checkout_id: int) -> report_service
     sheets = [
         report_service.Sheet("A. Field staff details", ["Field", "Value"], [
             [f"Name of {o.role.value.lower()}", o.staff_name], ["Login ID", f(o.login_id)], ["Role", o.role.value.title()], ["Region / District", f"{o.region} / {o.district}"],
-            ["EA code(s)", f(o.sa_ea_codes)], ["Team", f(o.team)], ["Status", STATUS_NAMES[o.status]],
+            ["EA code(s)", f(o.sa_ea_codes)], ["Team", f(o.team)], ["Status", STATUS_NAMES[o.status]], *([["Payment", exit_staff.PAYMENT_NAMES[o.payment]]] if o.payment else []),
         ]),
+        *([report_service.Sheet("Staff certified", ["Full name", "Role", "PHC code", "Phone number", "SA / EA code"], [
+            [p.name, p.role.value.title(), f(p.login_id), f(p.phone), p.ea_code or (o.team or "").split(" ")[0]] for p in o.staff
+        ])] if o.staff else []),
         *_workload_sheets(o),
         report_service.Sheet("C. Final sync and retrieval", ["Item issued", "Returned", "Condition / remarks", "Final clearance status"], [
             [text, "Yes" if items.get(code) and items[code].returned else ("No" if items.get(code) and items[code].returned is False else ""), items[code].condition if items.get(code) else "", items[code].clearance if items.get(code) else ""] for code, text in ITEMS
@@ -595,7 +671,7 @@ def export_checkout(db: Session, user: User, checkout_id: int) -> report_service
             [label, "X" if o.decision and o.decision.value == code else ""] for code, label in DECISIONS.items()
         ] + [["Outstanding issues or conditions", f(o.outstanding_issues)], ["Deadline for resolving outstanding issues", o.deadline.isoformat() if o.deadline else ""], ["Decided by", f(o.decided_name)], ["Recorded", report_service._fmt(o.decided_at)]]),
     ]
-    return report_service.Report(kind="exit_checkout", title=f"DQM Check-Out - {o.staff_name} ({o.role.value.title()}) - {o.district}", sheets=sheets, generated_at=_now(), filters=f"district={o.district}")
+    return report_service.Report(kind="exit_checkout", title=f"DQM Check-Out - {o.staff_name} ({o.role.value.title()}) - {o.district}", sheets=sheets, generated_at=_now(), filters=f"district={o.district}", url=site_url(f"/dqm/exit/{o.id}"))
 
 
 def export_summary(s: ExitSummary) -> report_service.Report:

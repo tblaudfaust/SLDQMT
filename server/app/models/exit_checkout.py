@@ -63,6 +63,8 @@ class ExitCheckout(TimestampMixin, Base):
     national_signed_name: Mapped[str | None] = mapped_column(String(160))
     national_signed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     national_comment: Mapped[str | None] = mapped_column(Text)
+    # The people this certification covers, fixed when it is certified: JSON [{role, name, login_id, phone, ea_code}]
+    staff: Mapped[str | None] = mapped_column(Text)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The last return for correction, shown on the draft until it is certified again
     returned_name: Mapped[str | None] = mapped_column(String(160))

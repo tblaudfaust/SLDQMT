@@ -7,7 +7,8 @@ import type { ApprovalRow, Checkout, CheckoutIn, ChecklistRow, ClearanceDecision
 import { useAuth } from "../../auth/AuthContext";
 import { TeamPicker } from "../../components/TeamPicker";
 import { Card, ErrorBox, Field, Spinner } from "../../components/ui";
-import { CheckoutStatusPill } from "./ExitCheckoutsPage";
+import QrDialog from "../../components/QrDialog";
+import { CheckoutStatusPill, PaymentPill } from "./ExitCheckoutsPage";
 
 const emptyForm = (): CheckoutIn => ({ district_id: null, team_id: null, staff_name: "", login_id: "", role: "SUPERVISOR", sa_ea_codes: "", checklist: [], ea_checklists: [], enumerator_conduct: "", items: [], supervisor_conduct: "", approvals: [] });
 
@@ -28,6 +29,7 @@ export default function ExitCheckoutFormPage() {
   const filled = useRef("");  // the name last filled in from the register
   const [error, setError] = useState<unknown>(null);
   const [comment, setComment] = useState("");
+  const [qr, setQr] = useState(false);
   const [decision, setDecision] = useState<ClearanceDecision | "">("");
   const [issues, setIssues] = useState("");
   const [deadline, setDeadline] = useState("");
@@ -140,11 +142,12 @@ export default function ExitCheckoutFormPage() {
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <Link to="/dqm/exit" className="text-sm text-navy">← Field exit protocol</Link>
-          <h1 className="text-2xl font-bold">{isNew ? "New check-out" : `${c?.staff_name} · ${c?.role === "SUPERVISOR" ? "Supervisor" : "Enumerator"} · ${c?.district}`} {c && <CheckoutStatusPill status={c.status} decision={c.decision} />}</h1>
+          <h1 className="text-2xl font-bold">{isNew ? "New check-out" : `${c?.staff_name} · ${c?.role === "SUPERVISOR" ? "Supervisor" : "Enumerator"} · ${c?.district}`} {c && <CheckoutStatusPill status={c.status} decision={c.decision} />} {c?.payment && c.payment !== "IN_CERTIFICATION" && <PaymentPill state={c.payment} />}</h1>
           <p className="text-sm text-slate-500">Data Quality Manager check-out form for supervisors and enumerators.</p>
         </div>
-        {!isNew && <div className="flex gap-2"><button className="btn-outline" onClick={() => download(`/exit-checkouts/${id}/export?format=pdf`, "checkout.pdf")}>PDF</button><button className="btn-outline" onClick={() => download(`/exit-checkouts/${id}/export?format=xlsx`, "checkout.xlsx")}>Excel</button></div>}
+        {!isNew && <div className="flex gap-2"><button className="btn-outline" onClick={() => setQr(true)}>QR code</button><button className="btn-outline" onClick={() => download(`/exit-checkouts/${id}/export?format=pdf`, "checkout.pdf")}>PDF</button><button className="btn-outline" onClick={() => download(`/exit-checkouts/${id}/export?format=xlsx`, "checkout.xlsx")}>Excel</button></div>}
       </div>
+      {qr && c && <QrDialog url={`${window.location.origin}/dqm/exit/${c.id}`} title={`Check-out: ${c.staff_name}`} subtitle={c.district} opens="report" onClose={() => setQr(false)} />}
       <ErrorBox error={error instanceof ApiError ? error.message : error} />
       {deleted && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">
@@ -241,6 +244,19 @@ export default function ExitCheckoutFormPage() {
         <div className="mt-3"><Field label="Comment on the integrity, conduct and attitude of the supervisor"><textarea className="input" rows={2} disabled={ro} value={form.supervisor_conduct ?? ""} onChange={(e) => upd({ supervisor_conduct: e.target.value })} /></Field></div>
       </Card>
 
+      {!!c?.staff.length && (
+        <Card title={`Field staff in this certification (${c.staff.length})`} className="mb-4">
+          <div className="overflow-x-auto">
+            <table className="table">
+              <thead><tr><th>Full name</th><th>Role</th><th>PHC code</th><th>Phone number</th><th>SA / EA code</th><th>Payment</th></tr></thead>
+              <tbody>{c.staff.map((p, i) => (
+                <tr key={i}><td className="font-medium">{p.name}</td><td>{p.role === "SUPERVISOR" ? "Supervisor" : "Enumerator"}</td><td className="whitespace-nowrap">{p.login_id}</td><td className="whitespace-nowrap">{p.phone}</td><td>{p.ea_code ?? c.team?.split(" ")[0]}</td><td>{c.payment && <PaymentPill state={c.payment} />}</td></tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+
       <Card title="Certification and approval" className="mb-4">
         {c?.return_reason && <div className="mb-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800"><b>Returned for correction</b> by {c.returned_name} {fmt(c.returned_at)}: {c.return_reason}</div>}
         <table className="table">
@@ -252,7 +268,7 @@ export default function ExitCheckoutFormPage() {
               return (
                 <tr key={role} className={clsx(c?.waiting_for.includes(role) && "bg-amber-50")}>
                   <td>{i < opts.approvals.length ? `${i + 1}. ` : ""}{text}</td>
-                  <td>{a.name || (mine ? <span className="text-slate-500">{user?.full_name}</span> : c?.waiting_for.includes(role) ? <span className="text-amber-800">Waiting</span> : "")}</td>
+                  <td>{a.name && a.signed_by ? <Link className="font-medium text-navy underline" to={`/dqm/exit/payment?officer=${a.signed_by}&payment=ALL`}>{a.name}</Link> : a.name || (mine ? <span className="text-slate-500">{user?.full_name}</span> : c?.waiting_for.includes(role) ? <span className="text-amber-800">Waiting</span> : "")}</td>
                   <td>{mine ? <input aria-label={`${text}: comment`} className={cell} value={a.comment} onChange={(e) => setApproval(role, { comment: e.target.value })} /> : a.comment}</td>
                   <td className="whitespace-nowrap">{a.signed_by || c?.status !== "DRAFT" ? fmtDate(a.signed_on) : ""}</td>
                 </tr>

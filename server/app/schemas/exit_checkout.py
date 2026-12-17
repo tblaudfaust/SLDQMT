@@ -78,6 +78,14 @@ class TeamStaff(BaseModel):
     ea_code: str | None = None  # the enumerator's EA
 
 
+class StaffPerson(BaseModel):
+    role: StaffRole
+    name: str
+    login_id: str | None = None  # the PHC code
+    phone: str | None = None
+    ea_code: str | None = None
+
+
 class ItemRow(BaseModel):
     item: str = Field(pattern="^(FINAL_SYNC|NO_UNSYNCED|TABLET|POWER_SIM|ID_LETTER|SD_CARD|PARADATA)$")
     returned: bool | None = None
@@ -148,6 +156,8 @@ class CheckoutOut(BaseModel):
     returned_name: str | None
     returned_at: datetime | None
     return_reason: str | None
+    staff: list[StaffPerson] = []  # everybody this certification covers, once certified
+    payment: str | None = None  # QUALIFIED, ON_HOLD, IN_CERTIFICATION
     waiting_for: list[str] = []  # the steps that can sign now
     can_confirm: bool = False  # the reader's own step is one of them
     can_return: bool = False
@@ -176,12 +186,33 @@ class CheckoutListRow(BaseModel):
     items_missing: int
     waiting_for: list[str] = []
     my_turn: bool = False
+    payment: str | None = None
     returned: bool = False
     decision: ClearanceDecision | None
     deadline: date | None
     submitted_at: datetime | None
     updated_at: datetime
     deleted_at: datetime | None = None
+
+
+class StaffReportRow(StaffPerson):
+    checkout_id: int
+    sa_code: str | None
+    sa_name: str | None
+    district: str
+    region: str
+    payment: str
+    approved_at: datetime | None
+    approvals: list[ApprovalRow]
+
+
+class StaffReport(BaseModel):
+    rows: list[StaffReportRow]
+    total: int  # rows of the chosen status, before paging
+    supervisors: int
+    enumerators: int
+    counts: dict[str, int]  # per payment status
+    officer: str | None = None  # the officer whose certifications are listed
 
 
 class DeleteIn(BaseModel):

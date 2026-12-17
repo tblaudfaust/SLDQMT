@@ -3,7 +3,7 @@ import QRCode from "qrcode";
 import { Download, Printer, X } from "lucide-react";
 
 /** A QR code for a share link, large enough to print as a poster or show on a screen, with PNG download. */
-export default function QrDialog({ url, title, subtitle, onClose }: { url: string; title: string; subtitle?: string; onClose: () => void }) {
+export default function QrDialog({ url, title, subtitle, opens = "form", onClose }: { url: string; title: string; subtitle?: string; opens?: string; onClose: () => void }) {
   const [png, setPng] = useState<string | null>(null);
   useEffect(() => {
     QRCode.toDataURL(url, { width: 1024, margin: 2, errorCorrectionLevel: "M", color: { dark: "#1F4E79", light: "#ffffff" } }).then(setPng).catch(() => setPng(null));
@@ -23,7 +23,7 @@ export default function QrDialog({ url, title, subtitle, onClose }: { url: strin
       <p style="letter-spacing:.3em;text-transform:uppercase;font-size:12px">Statistics Sierra Leone · 2026 Population and Housing Census</p>
       <h1>${title}</h1>${subtitle ? `<p>${subtitle}</p>` : ""}
       <img src="${png}" alt="QR code">
-      <p><b>Scan with your phone camera to open the form.</b></p>
+      <p><b>Scan with your phone camera to open the ${opens}.</b></p>
       <div class="url">${url}</div>
       <div class="foot">Statistics Sierra Leone (Stats SL) · A.J. Momoh Street / Tower Hill · P.M.B. 595, Freetown</div>
       <script>window.onload=function(){setTimeout(function(){window.print()},200)}</script>
@@ -38,7 +38,7 @@ export default function QrDialog({ url, title, subtitle, onClose }: { url: strin
           <button className="text-slate-500 hover:text-slate-800" onClick={onClose} title="Close"><X size={18} /></button>
         </div>
         {png ? <img src={png} alt="QR code" className="mx-auto w-72 max-w-full rounded-md border border-slate-200" /> : <div className="py-10 text-center text-sm text-slate-400">Generating…</div>}
-        <p className="mt-2 text-center text-sm text-slate-600">Scan with a phone camera to open the form.</p>
+        <p className="mt-2 text-center text-sm text-slate-600">Scan with a phone camera to open the {opens}.</p>
         <p className="mt-1 break-all text-center font-mono text-xs text-slate-500">{url}</p>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
           {png && <a className="btn-primary" href={png} download={`${safe}-qr.png`}><Download size={16} /> Download PNG</a>}

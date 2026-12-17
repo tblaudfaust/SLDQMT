@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import clsx from "clsx";
 import { api, fmt, fmtDate, qs } from "../../api/client";
-import type { CheckoutListRow, District, ExitOptions, Named } from "../../api/types";
+import type { CheckoutListRow, District, ExitOptions, Named, PaymentState } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { Card, Empty, ErrorBox, Field, Spinner } from "../../components/ui";
 
@@ -14,6 +14,11 @@ export function CheckoutStatusPill({ status, decision }: { status: string; decis
   const cls = status === "CLEARED" ? (decision === "NOT_CLEARED" ? "bg-red-100 text-red-800" : decision === "CONDITIONAL" ? "bg-amber/30 text-amber-900" : "bg-green-100 text-green-800") : status === "NATIONAL_SIGNED" ? "bg-navy-light text-navy-dark" : status === "SUBMITTED" ? "bg-blue-50 text-blue-800" : "bg-slate-100 text-slate-700";
   const label = status === "CLEARED" && decision ? DECISION_SHORT[decision] : STATUS_LABEL[status] ?? status;
   return <span className={clsx("inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold", cls)}>{label}</span>;
+}
+
+export const PAYMENT_LABEL: Record<PaymentState, string> = { QUALIFIED: "Qualified for payment", ON_HOLD: "Payment on hold", IN_CERTIFICATION: "In certification" };
+export function PaymentPill({ state }: { state: PaymentState }) {
+  return <span className={clsx("inline-block whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold", state === "QUALIFIED" ? "bg-green-600 text-white" : state === "ON_HOLD" ? "bg-red-100 text-red-800" : "bg-blue-50 text-blue-800")}>{PAYMENT_LABEL[state]}</span>;
 }
 
 export default function ExitCheckoutsPage() {
@@ -41,7 +46,8 @@ export default function ExitCheckoutsPage() {
         <div>
           <h1 className="text-2xl font-bold">Field exit protocol</h1>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Link to="/dqm/exit/payment" className="btn-outline">Payment report</Link>
           <Link to={`/dqm/exit/summary/${summaryLevel}`} className="btn-outline">Summary and charts</Link>
           {options.data?.can_create && <Link to="/dqm/exit/new" className="btn-primary">New check-out</Link>}
         </div>
@@ -73,7 +79,7 @@ export default function ExitCheckoutsPage() {
                     <td>{r.role === "SUPERVISOR" ? "Supervisor" : "Enumerator"}</td>
                     <td>{r.district}<div className="text-xs text-slate-400">{r.region}</div></td>
                     <td className="text-xs">{r.team}</td>
-                    <td><CheckoutStatusPill status={r.status} decision={r.decision} />{r.returned && <div className="mt-1 text-xs font-semibold text-red-700">Returned for correction</div>}{r.waiting_for.length > 0 && <div className={clsx("mt-1 text-xs", r.my_turn ? "font-semibold text-amber-800" : "text-slate-500")}>Waiting for {r.waiting_for.map((s) => STEP_SHORT[s]).join(", ")}</div>}</td>
+                    <td><CheckoutStatusPill status={r.status} decision={r.decision} />{r.payment && r.payment !== "IN_CERTIFICATION" && <div className="mt-1"><PaymentPill state={r.payment} /></div>}{r.returned && <div className="mt-1 text-xs font-semibold text-red-700">Returned for correction</div>}{r.waiting_for.length > 0 && <div className={clsx("mt-1 text-xs", r.my_turn ? "font-semibold text-amber-800" : "text-slate-500")}>Waiting for {r.waiting_for.map((s) => STEP_SHORT[s]).join(", ")}</div>}</td>
                     <td className={clsx("tabular-nums", r.checklist_no && "font-semibold text-red-700")}>{r.checklist_no}</td>
                     <td className={clsx("tabular-nums", r.items_missing && "font-semibold text-amber-800")}>{r.items_missing}</td>
                     <td className={clsx("whitespace-nowrap", r.deadline && new Date(r.deadline) < new Date() && r.decision !== "CLEARED_PAYMENT" && r.decision !== "CLEARED_REDEPLOYMENT" && "text-red-700")}>{fmtDate(r.deadline)}</td>

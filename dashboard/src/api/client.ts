@@ -99,7 +99,12 @@ export const api = {
 /** Download a report through fetch so the bearer token is sent. */
 export async function download(path: string, filename: string) {
   const res = await fetch(`${BASE}${path}`, { headers: { Authorization: `Bearer ${tokens.access ?? ""}` } });
-  if (!res.ok) throw new ApiError(res.status, await res.text());
+  if (!res.ok) {
+    const text = await res.text();
+    let message = text;
+    try { const { detail } = JSON.parse(text); if (typeof detail === "string") message = detail; } catch { /* not JSON */ }
+    throw new ApiError(res.status, message);
+  }
   const blob = await res.blob();
   const cd = res.headers.get("content-disposition");
   const name = cd?.match(/filename="?([^"]+)"?/)?.[1] ?? filename;

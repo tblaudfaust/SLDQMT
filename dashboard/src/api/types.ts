@@ -468,6 +468,8 @@ export interface Checkout extends CheckoutIn {
   national_signed_at: string | null;
   national_comment: string | null;
   approved_at: string | null;
+  staff: StaffPerson[];
+  payment: PaymentState | null;
   returned_name: string | null;
   returned_at: string | null;
   return_reason: string | null;
@@ -485,6 +487,14 @@ export interface Checkout extends CheckoutIn {
   delete_reason: string | null;
 }
 
+export type PaymentState = "QUALIFIED" | "ON_HOLD" | "IN_CERTIFICATION";
+export interface StaffPerson { role: StaffRole; name: string; login_id: string | null; phone: string | null; ea_code: string | null }
+export interface StaffReportRow extends StaffPerson {
+  checkout_id: number; sa_code: string | null; sa_name: string | null; district: string; region: string;
+  payment: PaymentState; approved_at: string | null; approvals: ApprovalRow[];
+}
+export interface StaffReport { rows: StaffReportRow[]; total: number; supervisors: number; enumerators: number; counts: Record<PaymentState, number>; officer: string | null }
+
 export interface CheckoutListRow {
   id: number;
   district_id: number;
@@ -499,6 +509,7 @@ export interface CheckoutListRow {
   items_missing: number;
   waiting_for: string[];
   my_turn: boolean;
+  payment: PaymentState | null;
   returned: boolean;
   decision: ClearanceDecision | null;
   deadline: string | null;

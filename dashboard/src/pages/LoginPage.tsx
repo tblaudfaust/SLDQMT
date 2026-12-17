@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { isAppMode, isMeSite, siteSubtitle, siteTitle } from "../brand";
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { ErrorBox } from "../components/ui";
 import SiteFooter from "../components/SiteFooter";
@@ -14,7 +14,8 @@ export default function LoginPage() {
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const online = useOnline();
-  if (user) return <Navigate to="/" replace />;
+  const from = (useLocation().state as { from?: string } | null)?.from;
+  if (user) return <Navigate to={from ?? "/"} replace />;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();

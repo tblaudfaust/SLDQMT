@@ -5,10 +5,13 @@ numbers always match the dashboard for the same filters."""
 import io
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from xml.sax.saxutils import escape
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+from reportlab.graphics.barcode.qr import QrCodeWidget
+from reportlab.graphics.shapes import Drawing
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import getSampleStyleSheet
@@ -42,6 +45,7 @@ class Sheet:
     headers: list[str]
     rows: list[list]
     landscape: bool = False
+    widths: list[float] | None = None  # relative column widths in the PDF
 
 
 @dataclass
@@ -51,6 +55,7 @@ class Report:
     sheets: list[Sheet]
     generated_at: datetime
     filters: str
+    url: str | None = None  # printed as a link and a QR code at the top of the PDF
 
 
 def _fmt(v):
@@ -267,13 +272,22 @@ def to_pdf(report: Report) -> bytes:
     )
     styles = getSampleStyleSheet()
     story = [
-        Paragraph(f"SLPHC 2026 · {report.title}", styles["Title"]),
-        Paragraph(f"Generated {report.generated_at.strftime('%Y-%m-%d %H:%M UTC')} · Filters: {report.filters}", styles["Normal"]),
+        Paragraph(escape(f"SLPHC 2026 · {report.title}"), styles["Title"]),
+        Paragraph(escape(f"Generated {report.generated_at.strftime('%Y-%m-%d %H:%M UTC')} · Filters: {report.filters}"), styles["Normal"]),
         Spacer(1, 6 * mm),
     ]
+    if report.url:
+        x0, y0, x1, y1 = (code := QrCodeWidget(report.url, barLevel="M")).getBounds()
+        size = 26 * mm
+        qr = Drawing(size, size, transform=[size / (x1 - x0), 0, 0, size / (y1 - y0), 0, 0])
+        qr.add(code)
+        link = escape(report.url, {'"': "&quot;"})
+        story[-1:] = [Table([[qr, Paragraph(f'<link href="{link}" color="#1F4E79">{link}</link>', styles["Normal"])]], colWidths=[size + 4 * mm, None], style=[("VALIGN", (0, 0), (-1, -1), "MIDDLE")], hAlign="LEFT"), Spacer(1, 3 * mm)]
+    text = lambda v: escape(str(_fmt(v))).replace("\n", "<br/>")  # noqa: E731
     cell_style = styles["BodyText"]
     cell_style.fontSize = 8
     cell_style.leading = 10
+    head_style = cell_style.clone("head", textColor=colors.white, fontName="Helvetica-Bold")
     for sheet in report.sheets:
         story.append(Paragraph(sheet.name, styles["Heading2"]))
         if len(sheet.headers) > PDF_MAX_COLUMNS:
@@ -281,14 +295,15 @@ def to_pdf(report: Report) -> bytes:
             story.append(Paragraph(f"This table has {len(sheet.headers)} columns and {len(sheet.rows)} rows; open the Excel export to read it.", styles["Normal"]))
             story.append(Spacer(1, 6 * mm))
             continue
-        data = [[Paragraph(str(h), cell_style) for h in sheet.headers]]
+        data = [[Paragraph(escape(str(h)), head_style) for h in sheet.headers]]
         for row in sheet.rows:
-            data.append([Paragraph(str(_fmt(v)), cell_style) for v in row])
+            data.append([Paragraph(text(v), cell_style) for v in row])
         if len(data) == 1:
             data.append([Paragraph("No records", cell_style)] + [""] * (len(sheet.headers) - 1))
         avail = pagesize[0] - 24 * mm
         col_w = avail / max(len(sheet.headers), 1)
-        t = Table(data, colWidths=[col_w] * len(sheet.headers), repeatRows=1)
+        col_widths = [avail * w / sum(sheet.widths) for w in sheet.widths] if sheet.widths else [col_w] * len(sheet.headers)
+        t = Table(data, colWidths=col_widths, repeatRows=1)
         t.setStyle(
             TableStyle(
                 [

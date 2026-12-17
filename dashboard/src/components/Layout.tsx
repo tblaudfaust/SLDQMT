@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { NavLink, Outlet } from "react-router-dom";
-import { AlertTriangle, BarChart3, CalendarCheck, ClipboardCheck, ListChecks, ClipboardList, FileText, FolderDown, KeyRound, Lock, LogOut, Settings, Smartphone, Users, ScrollText, Database, Map, GraduationCap } from "lucide-react";
+import { useEffect, useState } from "react";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { AlertTriangle, BadgeCheck, Menu, X, BarChart3, CalendarCheck, ClipboardCheck, ListChecks, ClipboardList, FileText, FolderDown, KeyRound, Lock, LogOut, Settings, Smartphone, Users, ScrollText, Database, Map, GraduationCap } from "lucide-react";
 import clsx from "clsx";
 import { useAuth } from "../auth/AuthContext";
 import { isMeSite } from "../brand";
@@ -28,6 +28,9 @@ export default function Layout() {
   const { user, logout, can, refreshUser } = useAuth();
   const qc = useQueryClient();
   const [changePw, setChangePw] = useState(false);
+  const [menu, setMenu] = useState(false);  // phones: the menu opens over the page
+  const { pathname } = useLocation();
+  useEffect(() => setMenu(false), [pathname]);
   const isNational = user?.role === "NATIONAL_DQM" || user?.role === "ADMIN" || user?.role === "NATIONAL_FC";
   const isRegionalUp = isNational || user?.role === "REGIONAL";
   // M&E staff work only with training evaluations: the field-monitoring manuals and the tablet app are not for them
@@ -38,7 +41,8 @@ export default function Layout() {
     clsx("flex items-center gap-2 rounded-md px-3 py-2 text-sm", isActive ? "bg-white/15 text-white" : "text-slate-200 hover:bg-white/10");
   return (
     <div className="flex min-h-screen">
-      <aside className="w-60 shrink-0 bg-navy text-white flex flex-col">
+      {menu && <div className="fixed inset-0 z-20 bg-black/40 md:hidden" onClick={() => setMenu(false)} />}
+      <aside className={clsx("w-60 shrink-0 flex-col bg-navy text-white md:static md:flex", menu ? "fixed inset-y-0 left-0 z-30 flex overflow-y-auto" : "hidden")}>
         <div className="px-4 py-5">
           <div className="flex items-center gap-3">
             <img src="/statsl-logo.png" alt="Statistics Sierra Leone" className="h-12 w-12 shrink-0 rounded-full bg-white" />
@@ -60,6 +64,7 @@ export default function Layout() {
               <div className="px-3 pt-5 pb-1 text-base font-bold text-white">Field exit protocol</div>
               <NavLink to="/dqm/exit" end className={link}><ClipboardCheck size={16} /> Check-outs</NavLink>
               <NavLink to={isNational ? "/dqm/exit/summary/national" : isRegionalUp ? "/dqm/exit/summary/region" : "/dqm/exit/summary/district"} className={link}><BarChart3 size={16} /> Exit summary</NavLink>
+              <NavLink to="/dqm/exit/payment" className={link}><BadgeCheck size={16} /> Payment report</NavLink>
             </>
           )}
           {can("incidents.view") && (
@@ -109,7 +114,12 @@ export default function Layout() {
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <main className="flex-1 p-6">
+        <div className="flex items-center gap-3 bg-navy px-4 py-3 text-white md:hidden">
+          <button aria-label="Menu" onClick={() => setMenu(!menu)}>{menu ? <X size={22} /> : <Menu size={22} />}</button>
+          <img src="/statsl-logo.png" alt="" className="h-8 w-8 rounded-full bg-white" />
+          <span className="text-sm font-semibold">Statistics Sierra Leone</span>
+        </div>
+        <main className="flex-1 p-4 md:p-6">
           {!user?.must_change_password && <Outlet />}
         </main>
         <SiteFooter tone="light" className="bg-white" />
