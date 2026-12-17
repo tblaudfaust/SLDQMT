@@ -15,14 +15,46 @@ PAYMENT_NAMES = {QUALIFIED: "Qualified for payment", ON_HOLD: "Payment on hold",
 
 
 def payment(r: ExitCheckout) -> str | None:
-    """approved_at is set only by the last of the four signatures: a check-out from before them does not qualify anyone."""
+    """approved_at is set only by the last of the four signatures: a check-out from before them does not qualify anyone.
+    Officers cannot sign for a No; one approved before that rule is on hold until corrected or cleared by the Director."""
     if r.deleted_at is not None:
         return None
     if r.status == CheckoutStatus.SUBMITTED:
         return IN_CERTIFICATION
     if r.status not in (CheckoutStatus.NATIONAL_SIGNED, CheckoutStatus.CLEARED) or r.approved_at is None:
         return None
-    return ON_HOLD if r.decision in (ClearanceDecision.NOT_CLEARED, ClearanceDecision.CONDITIONAL) else QUALIFIED
+    if r.decision is not None:
+        return ON_HOLD if r.decision in (ClearanceDecision.NOT_CLEARED, ClearanceDecision.CONDITIONAL) else QUALIFIED
+    return ON_HOLD if (with_a_no(r, json.loads(r.staff)) if r.staff else _has_no(r.checklist)) else QUALIFIED
+
+
+def _has_no(checklist: str | list | None) -> bool:
+    rows = json.loads(checklist or "[]") if not isinstance(checklist, list) else checklist
+    return any(c.get("answer") == "NO" for c in rows)
+
+
+def person_payment(r: ExitCheckout, has_no: bool) -> str | None:
+    state = payment(r)
+    if state in (QUALIFIED, ON_HOLD) and r.decision is None:
+        return ON_HOLD if has_no else QUALIFIED
+    return state
+
+
+def key(p: dict) -> str:
+    return "|".join(str(p.get(k) or "") for k in ("role", "login_id", "ea_code", "name"))
+
+
+def with_a_no(r: ExitCheckout, people: list[dict]) -> list[dict]:
+    """The people who cannot be signed for. An EA's No is for its enumerators; it is the supervisor's when every EA
+    has one, or when the EA has no enumerator on the check-out."""
+    left = [p for p in people if not p.get("returned_to")]
+    eas = json.loads(r.ea_checklists or "[]")
+    if not eas:
+        return left if _has_no(r.checklist) else []
+    no = {e["code"] for e in eas if _has_no(e.get("checklist") or [])}
+    staffed = {p["ea_code"] for p in people if p["role"] == "ENUMERATOR"} if r.role == StaffRole.SUPERVISOR else set()
+    lead = len(no) == len(eas) or bool(no - staffed)
+    return [p for p in left if (p["ea_code"] in no if p["role"] == "ENUMERATOR" and r.role == StaffRole.SUPERVISOR else lead)]
 
 
 def register(db: Session, team_ids: set[int]) -> dict[int, list[dict]]:
@@ -47,14 +79,14 @@ def register(db: Session, team_ids: set[int]) -> dict[int, list[dict]]:
 def _cover(r: ExitCheckout, people: list[dict]) -> list[dict]:
     known = next((p for p in people if r.login_id and p["login_id"] == r.login_id), None) or next((p for p in people if p["role"] == r.role.value and p["name"] == r.staff_name), None) or {}
     lead = {"role": r.role.value, "name": r.staff_name, "login_id": r.login_id or known.get("login_id"), "phone": known.get("phone"), "ea_code": r.sa_ea_codes if r.role == StaffRole.ENUMERATOR else None}
-    if r.role == StaffRole.ENUMERATOR:
+    if r.role == StaffRole.ENUMERATOR or r.split_from:
         return [lead]
     ticked = {e.get("code") for e in json.loads(r.ea_checklists or "[]")}
     return [lead, *[p for p in people if p["role"] == "ENUMERATOR" and p["ea_code"] in ticked]]
 
 
 def covered(db: Session, rows: list[ExitCheckout]) -> dict[int, list[dict]]:
-    """The staff of each check-out. A phone number corrected in the register after the certification is the one shown."""
+    """The staff of each check-out, with those returned for correction (returned_to). A phone number corrected in the register after the certification is the one shown."""
     reg = register(db, {r.team_id for r in rows if r.team_id})
     phones = {p["login_id"]: p["phone"] for people in reg.values() for p in people if p["login_id"] and p["phone"]}
     out = {}
@@ -65,4 +97,10 @@ def covered(db: Session, rows: list[ExitCheckout]) -> dict[int, list[dict]]:
 
 
 def freeze(db: Session, r: ExitCheckout) -> None:
-    r.staff = json.dumps(_cover(r, register(db, {r.team_id} if r.team_id else set()).get(r.team_id, [])))
+    people = _cover(r, register(db, {r.team_id} if r.team_id else set()).get(r.team_id, []))
+    # somebody returned alone earlier keeps their own check-out
+    for s in db.execute(select(ExitCheckout).where(ExitCheckout.split_from == r.id, ExitCheckout.deleted_at.is_(None))).scalars():
+        for p in people:
+            if p["role"] == s.role.value and (p["login_id"] == s.login_id if s.login_id else p["name"] == s.staff_name):
+                p["returned_to"] = s.id
+    r.staff = json.dumps(people)

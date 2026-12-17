@@ -87,6 +87,15 @@ def _may_return(r: ExitCheckout, user: User, perms: set[str]) -> bool:
     return r.status in (CheckoutStatus.SUBMITTED, CheckoutStatus.NATIONAL_SIGNED) and "exit_checkouts.sign" in perms
 
 
+def _certified(db: Session, r: ExitCheckout) -> list[dict]:
+    """The staff on a certified check-out, each with their own payment status."""
+    people = exit_staff.covered(db, [r])[r.id]
+    no = {exit_staff.key(p) for p in exit_staff.with_a_no(r, people)}
+    moved = {p["returned_to"] for p in people if p.get("returned_to")}
+    own = {s.id: exit_staff.payment(s) for s in db.execute(select(ExitCheckout).where(ExitCheckout.id.in_(moved))).scalars()} if moved else {}
+    return [{**p, "key": (k := exit_staff.key(p)), "has_no": k in no, "payment": own.get(p["returned_to"]) if p.get("returned_to") else exit_staff.person_payment(r, k in no)} for p in people]
+
+
 def to_out(db: Session, r: ExitCheckout, user: User | None = None, geo=None) -> CheckoutOut:
     districts, regions, teams = geo or _geo(db)
     d = districts.get(r.district_id)
@@ -96,7 +105,7 @@ def to_out(db: Session, r: ExitCheckout, user: User | None = None, geo=None) -> 
     for f, model in JSON_FIELDS.items():
         data[f] = _loads(getattr(r, f), model)
     data.update(district=d.name if d else "", region_id=reg.id if reg else None, region=reg.name if reg else "", team=f"{t.code} {t.name}" if t else None, waiting_for=waiting_for(r),
-                staff=exit_staff.covered(db, [r])[r.id] if r.status != CheckoutStatus.DRAFT else [], payment=exit_staff.payment(r))
+                staff=_certified(db, r) if r.status != CheckoutStatus.DRAFT else [], payment=exit_staff.payment(r))
     if user is not None:
         perms = effective_permissions(db, user)
         data.update(can_confirm="exit_checkouts.confirm" in perms and step_of(user) in data["waiting_for"], can_return=_may_return(r, user, perms))
@@ -324,6 +333,9 @@ def confirm(db: Session, user: User, perms: set[str], checkout_id: int, comment:
     pending = waiting_for(r)
     if step not in pending:
         raise HTTPException(409, f"Waiting for: {', '.join(STEP_NAMES[p] for p in pending)}")
+    no = exit_staff.with_a_no(r, exit_staff.covered(db, [r])[r.id])
+    if no:
+        raise HTTPException(409, f"The checklist has a No for: {', '.join(p['name'] for p in no)}. Return them for correction before signing")
     _set_approvals(r, [a for a in rows if a.role != step] + [_signature(user, step, comment)])
     if step == "REGIONAL_DQM":  # the last step: the District Statistician and the National Field Coordinator see it from now on
         r.status = CheckoutStatus.NATIONAL_SIGNED
@@ -333,13 +345,45 @@ def confirm(db: Session, user: User, perms: set[str], checkout_id: int, comment:
     return r
 
 
-def send_back(db: Session, user: User, perms: set[str], checkout_id: int, reason: str) -> ExitCheckout:
-    """Return a certified check-out to draft: it is corrected and goes through every step again."""
+def _split(db: Session, r: ExitCheckout, p: dict, user: User, reason: str) -> ExitCheckout:
+    """A draft of their own for one person returned for correction, with the answers given so far."""
+    supervisor = p["role"] == StaffRole.SUPERVISOR.value
+    eas = [e for e in _loads(r.ea_checklists, EaChecklist) if supervisor or e.code == p["ea_code"]]
+    one = eas[0] if len(eas) == 1 and not supervisor else None
+    s = ExitCheckout(
+        district_id=r.district_id, team_id=r.team_id, status=CheckoutStatus.DRAFT, staff_name=p["name"], login_id=p["login_id"], role=StaffRole(p["role"]),
+        sa_ea_codes=p["ea_code"] or r.sa_ea_codes, checklist=json.dumps([c.model_dump(mode="json") for c in one.checklist]) if one else r.checklist,
+        ea_checklists=json.dumps([e.model_dump(mode="json") for e in eas]), items=r.items if supervisor else "[]", supervisor_conduct=r.supervisor_conduct if supervisor else None,
+        approvals="[]", created_by=r.created_by, split_from=r.id, returned_name=user.full_name, returned_at=_now(), return_reason=reason,
+    )
+    db.add(s)
+    db.flush()
+    return s
+
+
+def send_back(db: Session, user: User, perms: set[str], checkout_id: int, reason: str, staff: list[str] | None = None) -> ExitCheckout:
+    """Return a certified check-out to draft: it is corrected and goes through every step again. With `staff`, only
+    those people are returned, each on a draft of their own; the signatures stay for the others."""
     r = _locked(db, user, checkout_id)
     if not _may_return(r, user, perms):
         raise HTTPException(409 if r.status in (CheckoutStatus.DRAFT, CheckoutStatus.CLEARED) else 403, "This check-out cannot be returned by you at this stage")
     if not reason.strip():
         raise HTTPException(400, "Say what must be corrected")
+    if staff is not None:
+        if not r.staff:
+            exit_staff.freeze(db, r)
+        people = json.loads(r.staff)
+        left = [p for p in people if not p.get("returned_to")]
+        chosen = [p for p in left if exit_staff.key(p) in staff]
+        if not chosen or len(chosen) != len(set(staff)):
+            raise HTTPException(409, "The staff list has changed: reload the page and choose again")
+        if len(chosen) < len(left):
+            for p in chosen:
+                p["returned_to"] = _split(db, r, p, user, reason.strip()).id
+            r.staff = json.dumps(people)
+            db.commit()
+            db.refresh(r)
+            return r
     _set_approvals(r, _old_rows(r))
     r.status = CheckoutStatus.DRAFT
     r.submitted_by = r.submitted_at = r.approved_at = r.staff = None
@@ -461,7 +505,11 @@ def staff_report(db: Session, user: User, district_id: int | None = None, region
         signed = [a for a in _loads(r.approvals, ApprovalRow) if a.signed_by]
         own = next((a for a in signed if a.signed_by == officer_id), None)
         d, t = districts.get(r.district_id), teams.get(r.team_id) if r.team_id else None
+        no = {exit_staff.key(p) for p in exit_staff.with_a_no(r, people[r.id])}
         for p in people[r.id]:
+            if p.get("returned_to"):  # on a check-out of their own
+                continue
+            mine = exit_staff.person_payment(r, exit_staff.key(p) in no)
             if state != exit_staff.IN_CERTIFICATION and p["login_id"]:
                 if p["login_id"] in seen:
                     continue
@@ -474,7 +522,7 @@ def staff_report(db: Session, user: User, district_id: int | None = None, region
                 continue
             rows.append(StaffReportRow.model_construct(
                 **{**p, "role": StaffRole(p["role"])}, checkout_id=r.id, sa_code=t.code if t else None, sa_name=t.name if t else None, district=d.name if d else "",
-                region=regions[d.region_id].name if d and d.region_id in regions else "", payment=state, approved_at=r.approved_at, approvals=signed,
+                region=regions[d.region_id].name if d and d.region_id in regions else "", payment=mine, approved_at=r.approved_at, approvals=signed,
             ))
     counts = {k: sum(1 for x in rows if x.payment == k) for k in exit_staff.PAYMENT_NAMES}
     if payment:
@@ -655,8 +703,8 @@ def export_checkout(db: Session, user: User, checkout_id: int) -> report_service
             [f"Name of {o.role.value.lower()}", o.staff_name], ["Login ID", f(o.login_id)], ["Role", o.role.value.title()], ["Region / District", f"{o.region} / {o.district}"],
             ["EA code(s)", f(o.sa_ea_codes)], ["Team", f(o.team)], ["Status", STATUS_NAMES[o.status]], *([["Payment", exit_staff.PAYMENT_NAMES[o.payment]]] if o.payment else []),
         ]),
-        *([report_service.Sheet("Staff certified", ["Full name", "Role", "PHC code", "Phone number", "SA / EA code"], [
-            [p.name, p.role.value.title(), f(p.login_id), f(p.phone), p.ea_code or (o.team or "").split(" ")[0]] for p in o.staff
+        *([report_service.Sheet("Staff certified", ["Full name", "Role", "PHC code", "Phone number", "SA / EA code", "Status"], [
+            [p.name, p.role.value.title(), f(p.login_id), f(p.phone), p.ea_code or (o.team or "").split(" ")[0], exit_staff.PAYMENT_NAMES.get(p.payment or "", "Returned for correction" if p.returned_to else "")] for p in o.staff
         ])] if o.staff else []),
         *_workload_sheets(o),
         report_service.Sheet("C. Final sync and retrieval", ["Item issued", "Returned", "Condition / remarks", "Final clearance status"], [

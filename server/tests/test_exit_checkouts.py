@@ -12,7 +12,7 @@ def checkout_body(**over):
         "login_id": "006011",
         "role": "ENUMERATOR",
         "sa_ea_codes": "WAU-SA01 / WAU-SA01-EA01",
-        "checklist": [{"n": n, "answer": "NO" if n in (3, 9) else "YES", "remarks": "Pending" if n == 9 else ""} for n in range(1, 13)],
+        "checklist": [{"n": n, "answer": "YES", "remarks": "Checked" if n == 9 else ""} for n in range(1, 13)],
         "enumerator_conduct": "Diligent",
         "items": [
             {"item": "TABLET", "returned": True, "condition": "Good", "clearance": ""},
@@ -155,7 +155,7 @@ def test_checkouts_from_before_the_four_steps(client, chain):
 
 def test_listing_and_summaries(client, users, chain):  # noqa: F811
     a = client.post("/api/v1/exit-checkouts", json=checkout_body(), headers=users["wau"]).json()
-    client.post("/api/v1/exit-checkouts", json=checkout_body(staff_name="Mohamed Kamara", role="SUPERVISOR", login_id="1961"), headers=users["wau"])
+    client.post("/api/v1/exit-checkouts", json=checkout_body(staff_name="Mohamed Kamara", role="SUPERVISOR", login_id="1961", checklist=[{"n": n, "answer": "NO" if n in (3, 9) else "YES", "remarks": ""} for n in range(1, 13)]), headers=users["wau"])
     client.post("/api/v1/exit-checkouts", json=checkout_body(staff_name="Sorie Koroma"), headers=users["war"])
     approve(client, chain, a["id"])
     client.post(f"/api/v1/exit-checkouts/{a['id']}/clearance", json={"decision": "CLEARED_PAYMENT"}, headers=users["national"])
@@ -169,7 +169,7 @@ def test_listing_and_summaries(client, users, chain):  # noqa: F811
     d = client.get("/api/v1/exit-checkouts/summary", params={"level": "district"}, headers=users["wau"]).json()
     assert d["title"] == "Western Area Urban" and d["totals"]["total"] == 2 and d["totals"]["supervisors"] == 1
     assert d["totals"]["cleared"] == 1 and d["totals"]["cleared_payment"] == 1 and d["totals"]["draft"] == 1
-    assert d["totals"]["checklist_no"][2] == 2 and d["totals"]["checklist_no"][8] == 2 and d["totals"]["items_missing"][5] == 2
+    assert d["totals"]["checklist_no"][2] == 1 and d["totals"]["checklist_no"][8] == 1 and d["totals"]["items_missing"][5] == 2
     assert d["expected_staff"] == 3  # 1 supervisor + 2 enumerators in the WAU roster
 
     g = client.get("/api/v1/exit-checkouts/summary", params={"level": "region"}, headers=users["regional"]).json()

@@ -86,6 +86,13 @@ class StaffPerson(BaseModel):
     ea_code: str | None = None
 
 
+class CertifiedPerson(StaffPerson):
+    key: str = ""  # names the person when returning them for correction
+    has_no: bool = False  # a No in the checklist of their EA: must be returned, not signed for
+    returned_to: int | None = None  # the check-out with their correction
+    payment: str | None = None
+
+
 class ItemRow(BaseModel):
     item: str = Field(pattern="^(FINAL_SYNC|NO_UNSYNCED|TABLET|POWER_SIM|ID_LETTER|SD_CARD|PARADATA)$")
     returned: bool | None = None
@@ -127,6 +134,11 @@ class SignIn(BaseModel):
     comment: str | None = None
 
 
+class ReturnIn(BaseModel):
+    reason: str = Field(min_length=1)
+    staff: list[str] | None = None  # keys of the people to return; none = the whole check-out
+
+
 class CheckoutOut(BaseModel):
     id: int
     district_id: int
@@ -156,7 +168,8 @@ class CheckoutOut(BaseModel):
     returned_name: str | None
     returned_at: datetime | None
     return_reason: str | None
-    staff: list[StaffPerson] = []  # everybody this certification covers, once certified
+    staff: list[CertifiedPerson] = []  # everybody this certification covers, once certified
+    split_from: int | None = None
     payment: str | None = None  # QUALIFIED, ON_HOLD, IN_CERTIFICATION
     waiting_for: list[str] = []  # the steps that can sign now
     can_confirm: bool = False  # the reader's own step is one of them

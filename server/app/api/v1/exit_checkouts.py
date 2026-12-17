@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import audit, diff, get_current_user, has_perm, snapshot
 from app.db.session import get_db
 from app.models import CheckoutStatus, ClearanceDecision, StaffRole, User
-from app.schemas.exit_checkout import APPROVALS, CHECKLIST, DECISIONS, ITEMS, OLD_APPROVALS, RECIPIENTS, CheckoutIn, CheckoutListRow, CheckoutOut, ClearanceIn, DeleteIn, ExitSummary, SignIn, StaffReport, TeamEa, TeamStaff
+from app.schemas.exit_checkout import APPROVALS, CHECKLIST, DECISIONS, ITEMS, OLD_APPROVALS, RECIPIENTS, CheckoutIn, CheckoutListRow, CheckoutOut, ClearanceIn, DeleteIn, ExitSummary, ReturnIn, SignIn, StaffReport, TeamEa, TeamStaff
 from app.services import exit_checkout_service as svc
 from app.services import report_service
 
@@ -148,9 +148,9 @@ def confirm(checkout_id: int, body: SignIn, request: Request, db: Session = Depe
 
 
 @router.post("/{checkout_id}/return", response_model=CheckoutOut)
-def send_back(checkout_id: int, body: DeleteIn, request: Request, db: Session = Depends(get_db), user: User = Depends(view)):
-    r = svc.send_back(db, user, _perms(request), checkout_id, body.reason)
-    audit(db, user, "exit_checkout.return", "exit_checkout", r.id, {"reason": body.reason}, request)
+def send_back(checkout_id: int, body: ReturnIn, request: Request, db: Session = Depends(get_db), user: User = Depends(view)):
+    r = svc.send_back(db, user, _perms(request), checkout_id, body.reason, body.staff)
+    audit(db, user, "exit_checkout.return", "exit_checkout", r.id, {"reason": body.reason, "staff": body.staff}, request)
     db.commit()
     return svc.to_out(db, r, user)
 

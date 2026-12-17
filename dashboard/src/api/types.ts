@@ -468,7 +468,8 @@ export interface Checkout extends CheckoutIn {
   national_signed_at: string | null;
   national_comment: string | null;
   approved_at: string | null;
-  staff: StaffPerson[];
+  staff: CertifiedPerson[];
+  split_from: number | null;
   payment: PaymentState | null;
   returned_name: string | null;
   returned_at: string | null;
@@ -489,6 +490,7 @@ export interface Checkout extends CheckoutIn {
 
 export type PaymentState = "QUALIFIED" | "ON_HOLD" | "IN_CERTIFICATION";
 export interface StaffPerson { role: StaffRole; name: string; login_id: string | null; phone: string | null; ea_code: string | null }
+export interface CertifiedPerson extends StaffPerson { key: string; has_no: boolean; returned_to: number | null; payment: PaymentState | null }
 export interface StaffReportRow extends StaffPerson {
   checkout_id: number; sa_code: string | null; sa_name: string | null; district: string; region: string;
   payment: PaymentState; approved_at: string | null; approvals: ApprovalRow[];

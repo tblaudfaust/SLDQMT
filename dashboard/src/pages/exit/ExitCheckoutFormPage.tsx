@@ -17,7 +17,7 @@ export default function ExitCheckoutFormPage() {
   const isNew = id === "new";
   const nav = useNavigate();
   const qc = useQueryClient();
-  const { user } = useAuth();
+  const { user, can } = useAuth();
   const options = useQuery({ queryKey: ["exit-options"], queryFn: () => api.get<ExitOptions>("/exit-checkouts/options") });
   const districts = useQuery({ queryKey: ["ref", "districts"], queryFn: () => api.get<District[]>("/admin/reference/districts"), staleTime: 300_000 });
   const existing = useQuery({ queryKey: ["exit-checkout", id], queryFn: () => api.get<Checkout>(`/exit-checkouts/${id}`), enabled: !isNew });
@@ -30,6 +30,7 @@ export default function ExitCheckoutFormPage() {
   const [error, setError] = useState<unknown>(null);
   const [comment, setComment] = useState("");
   const [qr, setQr] = useState(false);
+  const [picked, setPicked] = useState<string[] | null>(null);  // staff ticked to be returned; null = those with a No
   const [decision, setDecision] = useState<ClearanceDecision | "">("");
   const [issues, setIssues] = useState("");
   const [deadline, setDeadline] = useState("");
@@ -60,6 +61,11 @@ export default function ExitCheckoutFormPage() {
   const deleted = !!c?.deleted_at;
   const editable = (isNew ? !!opts?.can_create : !!opts?.can_edit) && !deleted && (isNew || c?.status === "DRAFT");
   const ro = !editable;
+  const left = c?.staff.filter((p) => !p.returned_to) ?? [];
+  const held = left.filter((p) => p.has_no);
+  const several = !!c?.can_return && left.length > 1;
+  const back = left.filter((p) => (picked ? picked.includes(p.key) : p.has_no)).map((p) => p.key);
+  const part = several && back.length < left.length;  // the others keep their signatures
   const canSubmit = editable && !!opts?.can_submit;
   const canClear = !!opts?.can_clear && !deleted && c?.status === "NATIONAL_SIGNED";
   const [reason, setReason] = useState("");
@@ -83,9 +89,9 @@ export default function ExitCheckoutFormPage() {
     onSuccess: (saved) => { qc.invalidateQueries({ queryKey: ["exit-checkouts"] }); qc.invalidateQueries({ queryKey: ["exit-checkout", String(saved.id)] }); setError(null); if (isNew) nav(`/dqm/exit/${saved.id}`, { replace: true }); },
     onError: setError,
   });
-  const signed = { onSuccess: () => { qc.invalidateQueries({ queryKey: ["exit-checkouts"] }); qc.invalidateQueries({ queryKey: ["exit-checkout", id] }); setComment(""); setError(null); }, onError: setError };
+  const signed = { onSuccess: () => { qc.invalidateQueries({ queryKey: ["exit-checkouts"] }); qc.invalidateQueries({ queryKey: ["exit-checkout", id] }); setComment(""); setPicked(null); setError(null); }, onError: setError };
   const confirmStep = useMutation({ mutationFn: () => api.post<Checkout>(`/exit-checkouts/${id}/confirm`, { comment: comment || null }), ...signed });
-  const sendBack = useMutation({ mutationFn: () => api.post<Checkout>(`/exit-checkouts/${id}/return`, { reason: comment }), ...signed });
+  const sendBack = useMutation({ mutationFn: () => api.post<Checkout>(`/exit-checkouts/${id}/return`, { reason: comment, staff: several ? back : null }), ...signed });
   const clear = useMutation({ mutationFn: () => api.post<Checkout>(`/exit-checkouts/${id}/clearance`, { decision, outstanding_issues: issues || null, deadline: deadline || null, decided_name: decidedName || null }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["exit-checkouts"] }); qc.invalidateQueries({ queryKey: ["exit-checkout", id] }); setError(null); }, onError: setError });
 
   if (!isNew && existing.isLoading) return <Spinner />;
@@ -248,9 +254,9 @@ export default function ExitCheckoutFormPage() {
         <Card title={`Field staff in this certification (${c.staff.length})`} className="mb-4">
           <div className="overflow-x-auto">
             <table className="table">
-              <thead><tr><th>Full name</th><th>Role</th><th>PHC code</th><th>Phone number</th><th>SA / EA code</th><th>Payment</th></tr></thead>
+              <thead><tr>{several && <th className="w-16">Return</th>}<th>Full name</th><th>Role</th><th>PHC code</th><th>Phone number</th><th>SA / EA code</th><th>Payment</th></tr></thead>
               <tbody>{c.staff.map((p, i) => (
-                <tr key={i}><td className="font-medium">{p.name}</td><td>{p.role === "SUPERVISOR" ? "Supervisor" : "Enumerator"}</td><td className="whitespace-nowrap">{p.login_id}</td><td className="whitespace-nowrap">{p.phone}</td><td>{p.ea_code ?? c.team?.split(" ")[0]}</td><td>{c.payment && <PaymentPill state={c.payment} />}</td></tr>
+                <tr key={i}>{several && <td>{!p.returned_to && <input type="checkbox" aria-label={`Return ${p.name}`} checked={back.includes(p.key)} onChange={(e) => setPicked(e.target.checked ? [...back, p.key] : back.filter((k) => k !== p.key))} />}</td>}<td className="font-medium">{p.name}</td><td>{p.role === "SUPERVISOR" ? "Supervisor" : "Enumerator"}</td><td className="whitespace-nowrap">{p.login_id}</td><td className="whitespace-nowrap">{p.phone}</td><td>{p.ea_code ?? c.team?.split(" ")[0]}</td><td>{p.returned_to && p.payment !== "QUALIFIED" ? (can("exit_checkouts.view") ? <Link className="font-semibold text-red-700 underline" to={`/dqm/exit/${p.returned_to}`}>Returned for correction</Link> : <span className="font-semibold text-red-700">Returned for correction</span>) : p.has_no && c.status === "SUBMITTED" ? <span className="font-semibold text-red-700">"No" in checklist</span> : p.payment && <PaymentPill state={p.payment} />}</td></tr>
               ))}</tbody>
             </table>
           </div>
@@ -258,7 +264,7 @@ export default function ExitCheckoutFormPage() {
       )}
 
       <Card title="Certification and approval" className="mb-4">
-        {c?.return_reason && <div className="mb-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800"><b>Returned for correction</b> by {c.returned_name} {fmt(c.returned_at)}: {c.return_reason}</div>}
+        {c?.return_reason && <div className="mb-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800"><b>Returned for correction</b> by {c.returned_name} {fmt(c.returned_at)}: {c.return_reason}{c.split_from && <> · <Link className="underline" to={`/dqm/exit/${c.split_from}`}>Team check-out</Link></>}</div>}
         <table className="table">
           <thead><tr><th>Role</th><th>Name</th><th>Comment</th><th className="w-40">Signed on</th></tr></thead>
           <tbody>
@@ -285,8 +291,8 @@ export default function ExitCheckoutFormPage() {
         {(c?.can_confirm || c?.can_return) && (
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
             <input aria-label="Comment" className="input md:w-96" placeholder={c.can_confirm ? "Comment (required to return)" : "What must be corrected"} value={comment} onChange={(e) => setComment(e.target.value)} />
-            {c.can_confirm && <button className="btn-primary" disabled={confirmStep.isPending} onClick={() => confirmStep.mutate()}>Confirm and validate</button>}
-            {c.can_return && <button className="btn-outline text-red-700" disabled={!comment.trim() || sendBack.isPending} onClick={() => { if (confirm("Return this check-out for correction? All signatures are removed and it must be certified again.")) sendBack.mutate(); }}>Return for correction</button>}
+            {c.can_confirm && <button className="btn-primary" disabled={confirmStep.isPending || held.length > 0} title={held.length ? `"No" in checklist: ${held.map((p) => p.name).join(", ")}` : undefined} onClick={() => confirmStep.mutate()}>Confirm and validate</button>}
+            {c.can_return && <button className="btn-outline text-red-700" disabled={!comment.trim() || (several && !back.length) || sendBack.isPending} onClick={() => { if (confirm(part ? `Return for correction: ${left.filter((p) => back.includes(p.key)).map((p) => p.name).join(", ")}?` : "Return this check-out for correction? All signatures are removed and it must be certified again.")) sendBack.mutate(); }}>Return for correction{several ? ` (${back.length})` : ""}</button>}
           </div>
         )}
         <div className="mt-4 border-t border-slate-100 pt-3 text-sm">

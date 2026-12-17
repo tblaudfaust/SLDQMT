@@ -77,11 +77,105 @@ def test_payment_report(client, admin, chain, users):  # noqa: F811
     # the Director's decision can hold the payment; a return takes the people off the list
     post(client, chain["national"], second, "clearance", decision="NOT_CLEARED", outstanding_issues="Tablet missing")
     assert "Test Supervisor" not in names(client, chain["ds"]) and "Test Supervisor" in names(client, chain["ds"], payment="ON_HOLD")
-    third = client.post("/api/v1/exit-checkouts", json=checkout_body(staff_name="No Register"), headers=chain["zonal"]).json()["id"]
+    third = client.post("/api/v1/exit-checkouts", json=checkout_body(staff_name="No Register", checklist=full), headers=chain["zonal"]).json()["id"]
     approve(client, chain, third)
     assert "No Register" in names(client, chain["ds"])
     post(client, chain["national"], third, "return", reason="Recheck")
     assert "No Register" not in names(client, chain["national"], payment="ALL")
+
+
+def ans(*no):
+    return [{"n": i, "answer": "NO" if i in no else "YES", "remarks": ""} for i in range(1, 13)]
+
+
+def test_a_no_cannot_be_signed_for(client, chain):  # noqa: F811
+    from app.db.session import SessionLocal
+    from app.models import ExitCheckout
+
+    body = checkout_body(staff_name="Has A No", checklist=ans(3, 9))
+    cid = client.post("/api/v1/exit-checkouts", json=body, headers=chain["zonal"]).json()["id"]
+    assert post(client, chain["zonal"], cid, "submit").json()["staff"][0]["has_no"] is True
+    r = post(client, chain["lead"], cid, "confirm")
+    assert r.status_code == 409 and "Has A No" in r.json()["detail"]
+    assert post(client, chain["lead"], cid, "return", reason="Items 3 and 9").json()["status"] == "DRAFT"
+    assert client.put(f"/api/v1/exit-checkouts/{cid}", json={**body, "checklist": ans()}, headers=chain["zonal"]).status_code == 200
+    assert approve(client, chain, cid)["payment"] == "QUALIFIED"
+
+    with SessionLocal() as db:  # one approved with a No before this rule: on hold until the Director clears it
+        db.get(ExitCheckout, cid).checklist = '[{"n": 3, "answer": "NO", "remarks": ""}]'
+        db.commit()
+    assert names(client, chain["ds"]) == [] and names(client, chain["ds"], payment="ON_HOLD") == ["Has A No"]
+    assert post(client, chain["national"], cid, "clearance", decision="CLEARED_PAYMENT").json()["payment"] == "QUALIFIED"
+    assert names(client, chain["ds"]) == ["Has A No"]
+
+
+def test_only_the_staff_who_do_not_qualify_are_returned(client, admin, chain, users):  # noqa: F811
+    team = frame(client, admin, users)
+    send(client, admin, register(row(f"{EA1}01", "PHC2026-000002", "First Primary"), row(f"{EA1}02", "PHC2026-000003", "First Support"), row(f"{EA2}01", "PHC2026-000005", "Second Primary")))
+    body = checkout_body(team_id=team, role="SUPERVISOR", staff_name="Test Supervisor", login_id="PHC2026-000001", checklist=[], ea_checklists=[{"code": EA1, "checklist": ans()}, {"code": EA2, "checklist": ans(5)}])
+    cid = client.post("/api/v1/exit-checkouts", json=body, headers=chain["zonal"]).json()["id"]
+    staff = post(client, chain["zonal"], cid, "submit").json()["staff"]
+    assert [p["name"] for p in staff if p["has_no"]] == ["Second Primary"]
+    k = {p["name"]: p["key"] for p in staff}
+    assert "Second Primary" in post(client, chain["lead"], cid, "confirm").json()["detail"]
+    assert post(client, chain["lead"], cid, "return", reason="x", staff=["nobody"]).status_code == 409
+    assert post(client, chain["lead"], cid, "return", reason="x", staff=[]).status_code == 409
+    assert post(client, chain["zonal"], cid, "return", reason="x", staff=[k["Second Primary"]]).status_code == 403
+
+    # the one person gets a draft of their own; the others carry on
+    r = post(client, chain["lead"], cid, "return", reason="Item 5", staff=[k["Second Primary"]]).json()
+    assert r["status"] == "SUBMITTED" and r["approvals"][0]["signed_by"]
+    own = next(p["returned_to"] for p in r["staff"] if p["name"] == "Second Primary")
+    d = client.get(f"/api/v1/exit-checkouts/{own}", headers=chain["zonal"]).json()
+    assert (d["status"], d["role"], d["staff_name"], d["login_id"], d["sa_ea_codes"], d["split_from"], d["return_reason"], d["returned_name"]) == ("DRAFT", "ENUMERATOR", "Second Primary", "PHC2026-000005", EA2, cid, "Item 5", "Name of lead")
+    assert d["checklist"][4]["answer"] == "NO" and [e["code"] for e in d["ea_checklists"]] == [EA2]
+    assert post(client, chain["lead"], cid, "return", reason="x", staff=[k["Second Primary"]]).status_code == 409  # not twice
+    assert post(client, chain["lead"], cid, "confirm").status_code == 200
+
+    # an officer may return anybody else too; the signatures already given stay
+    r = post(client, chain["deputy"], cid, "return", reason="Phone", staff=[k["First Support"]]).json()
+    assert r["waiting_for"] == ["DEPUTY_DQM"]
+    for who in ("deputy", "region"):
+        r = post(client, chain[who], cid, "confirm").json()
+    assert r["payment"] == "QUALIFIED" and {p["name"]: p["payment"] for p in r["staff"]} == {"Test Supervisor": "QUALIFIED", "First Primary": "QUALIFIED", "First Support": None, "Second Primary": None}
+    assert names(client, chain["ds"], payment="ALL") == ["Test Supervisor", "First Primary"]
+    for fmt in ("xlsx", "pdf"):
+        assert client.get(f"/api/v1/exit-checkouts/{cid}/export", params={"format": fmt}, headers=chain["ds"]).status_code == 200
+
+    # corrected and signed by all four: qualified, listed once
+    fixed = {f: d[f] for f in ("team_id", "staff_name", "login_id", "role")} | {"ea_checklists": [{"code": EA2, "checklist": ans()}]}
+    assert client.put(f"/api/v1/exit-checkouts/{own}", json=fixed, headers=chain["zonal"]).status_code == 200
+    assert approve(client, chain, own)["payment"] == "QUALIFIED"
+    assert names(client, chain["ds"]) == ["Test Supervisor", "First Primary", "Second Primary"]
+
+    # the team check-out returned whole and signed again does not take them back
+    post(client, chain["national"], cid, "return", reason="Recheck")
+    assert names(client, chain["ds"]) == ["Second Primary"]
+    assert client.put(f"/api/v1/exit-checkouts/{cid}", json={**body, "ea_checklists": [{"code": EA1, "checklist": ans()}, {"code": EA2, "checklist": ans()}]}, headers=chain["zonal"]).status_code == 200
+    approve(client, chain, cid)
+    assert names(client, chain["ds"], payment="ALL") == ["Test Supervisor", "First Primary", "Second Primary"]
+
+
+def test_the_supervisor_returned_alone(client, admin, chain, users):  # noqa: F811
+    team = frame(client, admin, users)
+    send(client, admin, register(row(f"{EA1}01", "PHC2026-000002", "First Primary")))
+    body = checkout_body(team_id=team, role="SUPERVISOR", staff_name="Test Supervisor", login_id="PHC2026-000001", checklist=[], ea_checklists=[{"code": EA1, "checklist": ans()}])
+    cid = client.post("/api/v1/exit-checkouts", json=body, headers=chain["zonal"]).json()["id"]
+    staff = post(client, chain["zonal"], cid, "submit").json()["staff"]
+    r = post(client, chain["lead"], cid, "return", reason="SD card", staff=[staff[0]["key"]]).json()
+    own = r["staff"][0]["returned_to"]
+    for who in ("lead", "deputy", "region"):
+        assert post(client, chain[who], cid, "confirm").status_code == 200
+    assert names(client, chain["ds"], payment="ALL") == ["First Primary"]
+    assert [p["name"] for p in approve(client, chain, own)["staff"]] == ["Test Supervisor"]
+    assert names(client, chain["ds"]) == ["Test Supervisor", "First Primary"]
+
+    # a No in the only EA is everybody's: ticking all returns the whole check-out
+    two = client.post("/api/v1/exit-checkouts", json={**body, "ea_checklists": [{"code": EA1, "checklist": ans(2)}]}, headers=chain["zonal"]).json()["id"]
+    staff = post(client, chain["zonal"], two, "submit").json()["staff"]
+    assert all(p["has_no"] for p in staff)
+    r = post(client, chain["lead"], two, "return", reason="Item 2", staff=[p["key"] for p in staff]).json()
+    assert r["status"] == "DRAFT" and r["staff"] == []
 
 
 def test_markup_in_a_name_does_not_break_the_pdf(client, chain):  # noqa: F811

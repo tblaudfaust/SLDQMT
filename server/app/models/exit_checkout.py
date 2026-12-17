@@ -64,7 +64,9 @@ class ExitCheckout(TimestampMixin, Base):
     national_signed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     national_comment: Mapped[str | None] = mapped_column(Text)
     # The people this certification covers, fixed when it is certified: JSON [{role, name, login_id, phone, ea_code}]
+    # plus returned_to, the check-out that now holds a person who was returned for correction alone
     staff: Mapped[str | None] = mapped_column(Text)
+    split_from: Mapped[int | None] = mapped_column(Integer)  # this check-out is for one person returned from that one
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The last return for correction, shown on the draft until it is certified again
     returned_name: Mapped[str | None] = mapped_column(String(160))
