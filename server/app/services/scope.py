@@ -35,6 +35,14 @@ def district_ids_for(db: Session, user: User) -> list[int] | None:
     return sorted(district_ids)
 
 
+def incident_district_ids_for(db: Session, user: User) -> list[int] | None:
+    """A District Statistician with a region reads the approved check-outs of the whole region, but manages the
+    incidents of their own district only."""
+    if user.role == Role.DISTRICT_STATISTICIAN:
+        return sorted({s.district_id for s in user.scopes if s.district_id})
+    return district_ids_for(db, user)
+
+
 def intersect(scope: list[int] | None, requested: list[int] | None) -> list[int] | None:
     """Narrow a scope by a requested filter; None on either side means no narrowing."""
     if scope is None:

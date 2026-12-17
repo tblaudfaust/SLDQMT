@@ -43,7 +43,7 @@ from app.schemas.incident import (
 )
 from app.services import report_service
 from app.services.reference import current_settings
-from app.services.scope import chiefdom_codes_for, district_ids_for, in_chiefdoms
+from app.services.scope import chiefdom_codes_for, in_chiefdoms, incident_district_ids_for as district_ids_for
 
 
 def _now() -> datetime:

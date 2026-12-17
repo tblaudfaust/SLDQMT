@@ -5,8 +5,9 @@ import io
 
 from openpyxl import load_workbook
 
+from tests.conftest import auth, login
 from tests.test_dqm_reports import users  # noqa: F401
-from tests.test_exit_checkouts import approve, chain, checkout_body, post  # noqa: F401
+from tests.test_exit_checkouts import OWN, approve, chain, checkout_body, post  # noqa: F401
 from tests.test_staff_register import EA1, EA2, frame, register, row, send
 
 URL = "/api/v1/exit-checkouts/staff-report"
@@ -216,6 +217,37 @@ def test_recipients_carry_the_names_of_the_accounts(client, admin, chain):  # no
     assert got()["District Statistician (DS)"] == [] and len(got()["National Data Quality Manager"]) == 1
     for fmt in ("xlsx", "pdf"):
         assert client.get(f"/api/v1/exit-checkouts/{cid}/export", params={"format": fmt}, headers=chain["zonal"]).status_code == 200
+
+
+def test_regional_staff_read_the_reports_of_their_region(client, admin, chain, users):  # noqa: F811
+    head = "username,password,full_name,role,districts,region,tier,designation\n"
+    line = "head.west,Password123,Head West,DISTRICT_STATISTICIAN,WAR,Western,,Regional Head\n"
+    send_file = lambda **q: client.post("/api/v1/admin/users/import", params=q, files={"file": ("u.csv", head + line, "text/csv")}, headers=admin).json()  # noqa: E731
+    assert send_file()["created"] == 1 and send_file(update=True)["skipped"] == 1
+    h = auth(login(client, "head.west", "Password123")["access_token"])
+    assert client.post("/api/v1/auth/change-password", json={"current_password": "Password123", "new_password": OWN}, headers=h).status_code == 204
+    cid = client.post("/api/v1/exit-checkouts", json=checkout_body(), headers=chain["zonal"]).json()["id"]  # in WAU
+    assert names(client, h, payment="ALL") == []
+    approve(client, chain, cid)
+    assert names(client, h) == ["Fatmata Sesay"] and client.get(f"/api/v1/exit-checkouts/{cid}", headers=h).status_code == 200
+    assert names(client, chain["other_ds"]) == []  # a District Statistician of WAR alone: still their own district
+    assert post(client, h, cid, "confirm").status_code == 403
+
+    ds_line = lambda: client.get(f"/api/v1/exit-checkouts/{cid}", headers=h).json()["recipients"][0]["people"]  # noqa: E731
+    assert ds_line() == ["Name of ds"]  # the district's own comes first
+    listed = [u for u in client.get("/api/v1/admin/users", headers=admin).json() if u["username"] == "ds"]
+    assert client.post(f"/api/v1/admin/users/{listed[0]['id']}/deactivate", headers=admin).status_code in (200, 204)
+    assert ds_line() == ["Head West"]
+
+    # incidents stay with the own district
+    from app.db.session import SessionLocal
+    from app.models import User
+    from app.services.incident_service import district_ids_for as incidents_of
+    from app.services.scope import district_ids_for as reports_of
+
+    with SessionLocal() as db:
+        u = db.query(User).filter_by(username="head.west").one()
+        assert incidents_of(db, u) == [users["war_id"]] and users["wau_id"] in reports_of(db, u)
 
 
 def test_markup_in_a_name_does_not_break_the_pdf(client, chain):  # noqa: F811

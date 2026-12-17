@@ -230,8 +230,8 @@ export default function UsersPage() {
               </select>
             </Field>
             <Field label="Designation"><input className="input" value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })} /></Field>
-            {roleScope(form.role) === "region" && (
-              <Field label="Region">
+            {(roleScope(form.role) === "region" || form.role === "DISTRICT_STATISTICIAN") && (
+              <Field label={form.role === "DISTRICT_STATISTICIAN" ? "Region (regional staff: reports of all its districts)" : "Region"}>
                 <select className="input" value={form.region_ids[0] ?? ""} onChange={(e) => setForm({ ...form, region_ids: e.target.value ? [Number(e.target.value)] : [] })}>
                   <option value="">Select…</option>
                   {regions.data?.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}

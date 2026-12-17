@@ -101,9 +101,12 @@ def recipients(db: Session, d: District | None) -> list[Recipient]:
     """Who the approved report is for. The names are those of the active accounts holding the post: the District
     Statistician of this district, the National Field Coordinator, and the National DQM account with that designation."""
     active = select(User.full_name).where(User.active.is_(True)).order_by(User.full_name)
-    here = select(UserScope.user_id).where(or_(UserScope.district_id == d.id, UserScope.region_id == d.region_id)) if d else []
+    ds = active.where(User.role == Role.DISTRICT_STATISTICIAN)
+    own = ds.where(User.id.in_(select(UserScope.user_id).where(UserScope.district_id == d.id))) if d else ds.where(False)
+    if d and db.execute(own).first() is None:  # a district without one of its own: the regional head
+        own = ds.where(User.id.in_(select(UserScope.user_id).where(UserScope.region_id == d.region_id)))
     names = (
-        active.where(User.role == Role.DISTRICT_STATISTICIAN, User.id.in_(here)),
+        own,
         active.where(User.role == Role.NATIONAL_DQM, func.lower(User.designation) == RECIPIENTS[1].lower()),
         active.where(User.role == Role.NATIONAL_FC),
     )
