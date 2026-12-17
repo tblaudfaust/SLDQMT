@@ -118,6 +118,11 @@ class UserImportResult(BaseModel):
     created_users: list[str]
 
 
+class PracticeCleanIn(BaseModel):
+    confirm: str
+    seen: dict[str, int]
+
+
 class PracticeStatus(BaseModel):
     loaded: bool
     dqm_accounts: int

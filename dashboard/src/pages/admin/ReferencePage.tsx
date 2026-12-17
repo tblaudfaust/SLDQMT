@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { api, fmt } from "../../api/client";
 import type { District, FrameVersion, ImportResult, PickList, Team } from "../../api/types";
+import { useAuth } from "../../auth/AuthContext";
 import { Card, ErrorBox, Field, Spinner } from "../../components/ui";
 
 function PickListEditor({ kind, title }: { kind: "categories" | "sources"; title: string }) {
@@ -38,6 +39,41 @@ function PickListEditor({ kind, title }: { kind: "categories" | "sources"; title
 type PracticeStatus = { loaded: boolean; dqm_accounts: number; fm_accounts: number; sas_assigned: number; logged_in: number; workbook: string | null };
 type PracticeLoadOut = { sas_assigned: number; rows: number; warnings: string[]; accounts_created: number; accounts_updated: number; dqm_accounts: number; fm_accounts: number; unknown_districts: string[]; passwords_reset: boolean };
 type PracticeRemoveOut = { accounts: number; devices: number; sas_cleared: number; accounts_kept_with_other_records: number };
+
+const CLEAN_ROWS: [string, string][] = [
+  ["practice_accounts", "Training class accounts"], ["practice_sas", "SAs with a class code"], ["exit_checkouts", "Field exit check-outs"], ["dqm_reports", "Daily DQM reports"],
+  ["errors", "Field Monitor errors"], ["incidents", "Incidents"], ["demo_reports", "M&E demo reports"],
+];
+
+function CleanPractice() {
+  const qc = useQueryClient();
+  const seen = useQuery({ queryKey: ["practice-data"], queryFn: () => api.get<Record<string, number>>("/admin/practice-data"), staleTime: 0 });
+  const [word, setWord] = useState("");
+  const clean = useMutation({
+    mutationFn: () => api.post<Record<string, number>>("/admin/practice-data/clean", { confirm: word, seen: seen.data }),
+    onSuccess: () => qc.invalidateQueries(),
+    onError: () => seen.refetch(),
+    onSettled: () => setWord(""),
+  });
+  const total = Object.values(seen.data ?? {}).reduce((a, b) => a + b, 0);
+  return (
+    <Card title="Clean all practice data">
+      {seen.data && (
+        <table className="table max-w-md">
+          <tbody>{CLEAN_ROWS.map(([k, label]) => <tr key={k}><td>{label}</td><td className="text-right font-semibold">{seen.data![k]}</td></tr>)}</tbody>
+        </table>
+      )}
+      {total > 0 && (
+        <div className="mt-3 flex flex-wrap items-end gap-3">
+          <Field label="Type DELETE to confirm"><input className="input" autoComplete="off" value={word} onChange={(e) => setWord(e.target.value)} /></Field>
+          <button className="btn-outline text-red-700" disabled={word !== "DELETE" || clean.isPending || seen.isFetching} onClick={() => clean.mutate()}>{clean.isPending ? "Deleting…" : "Delete permanently"}</button>
+        </div>
+      )}
+      <ErrorBox error={seen.error ?? clean.error} />
+      {clean.data && <p className="mt-3 text-sm font-semibold text-green-800">Practice data deleted.{clean.data.accounts_kept ? ` ${clean.data.accounts_kept} class accounts were kept because other records still need them.` : ""}</p>}
+    </Card>
+  );
+}
 
 function PracticeSet() {
   const qc = useQueryClient();
@@ -91,6 +127,7 @@ function PracticeSet() {
 }
 
 export default function ReferencePage() {
+  const { user } = useAuth();
   const qc = useQueryClient();
   const districts = useQuery({ queryKey: ["ref", "districts"], queryFn: () => api.get<District[]>("/admin/reference/districts") });
   const teams = useQuery({ queryKey: ["ref", "teams"], queryFn: () => api.get<Team[]>("/admin/reference/teams") });
@@ -136,6 +173,7 @@ export default function ReferencePage() {
           </div>
         )}
       </Card>
+      {user?.role === "ADMIN" && <CleanPractice />}
       <PracticeSet />
       <Card title="Frame versions">
         {versions.data?.length ? (

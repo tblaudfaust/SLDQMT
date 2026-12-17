@@ -43,6 +43,7 @@ from app.schemas.admin import (
     PasswordResetIn,
     PasswordResetOut, PinResetOut,
     PermissionInfo,
+    PracticeCleanIn,
     PracticeLoadIn,
     PracticeLoadOut,
     PracticeRemoveOut,
@@ -920,6 +921,35 @@ def practice_remove(request: Request, db: Session = Depends(get_db), admin: User
     audit(db, admin, "practice.remove", "system", None, counts, request)
     db.commit()
     return PracticeRemoveOut(**counts)
+
+
+# ---- Clean all practice data before the fieldwork ----------
+
+
+@router.get("/practice-data", response_model=dict[str, int])
+def practice_data(db: Session = Depends(get_db), user: User = Depends(manage_practice)):
+    from app.services import practice_cleanup
+
+    if user.role != Role.ADMIN:
+        raise HTTPException(status_code=403, detail="Administrators only")
+    return practice_cleanup.counts(db)
+
+
+@router.post("/practice-data/clean", response_model=dict[str, int])
+def practice_data_clean(body: PracticeCleanIn, request: Request, db: Session = Depends(get_db), user: User = Depends(manage_practice)):
+    """Delete the practice data for good. `seen` are the counts the administrator confirmed: anything added since stops it."""
+    from app.services import practice_cleanup
+
+    if user.role != Role.ADMIN:
+        raise HTTPException(status_code=403, detail="Administrators only")
+    if body.confirm != "DELETE":
+        raise HTTPException(status_code=400, detail="Type DELETE to confirm")
+    if practice_cleanup.counts(db) != body.seen:
+        raise HTTPException(status_code=409, detail="The records have changed since the counts were shown. Check the new counts and confirm again.")
+    out = practice_cleanup.clean(db)
+    audit(db, user, "practice.clean", "system", None, out, request)
+    db.commit()
+    return out
 
 
 @router.get("/reference/frame-versions", response_model=list[FrameVersionOut])
