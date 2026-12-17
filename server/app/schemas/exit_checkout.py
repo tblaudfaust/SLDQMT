@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 from app.models.exit_checkout import CheckoutStatus, ClearanceDecision, StaffRole
 
 CHECKLIST = [
-    (1, "Assigned workload completed at 100%."),
+    (1, "Assigned workload completed at 80 - 100%."),
     (2, "All assigned areas, structures, buildings and households covered."),
     (3, "Listed households reconciled with enumerated households."),
     (4, "Listed population reconciled with enumerated population."),
