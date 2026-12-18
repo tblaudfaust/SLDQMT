@@ -13,6 +13,7 @@ from app.schemas.exit_checkout import (
     APPROVALS,
     CHECKLIST,
     DECISIONS,
+    ITEM_CODES,
     ITEMS,
     OLD_APPROVALS,
     RECIPIENTS,
@@ -46,7 +47,8 @@ def _now() -> datetime:
 
 def _loads(text: str | None, model) -> list:
     try:
-        return [model.model_validate(x) for x in json.loads(text or "[]")]
+        rows = [model.model_validate(x) for x in json.loads(text or "[]")]
+        return [x for x in rows if x.item in ITEM_CODES] if model is ItemRow else rows
     except (ValueError, TypeError):
         return []
 
@@ -597,7 +599,7 @@ def site_url(path: str) -> str:
 
 
 def _zero(key: int, label: str) -> ExitSummaryRow:
-    return ExitSummaryRow(key=key, label=label, total=0, enumerators=0, supervisors=0, draft=0, submitted=0, national_signed=0, cleared=0, cleared_payment=0, cleared_redeployment=0, conditional=0, not_cleared=0, checklist_no=[0] * 12, items_missing=[0] * 7, overdue_conditions=0)
+    return ExitSummaryRow(key=key, label=label, total=0, enumerators=0, supervisors=0, draft=0, submitted=0, national_signed=0, cleared=0, cleared_payment=0, cleared_redeployment=0, conditional=0, not_cleared=0, checklist_no=[0] * 12, items_missing=[0] * len(ITEMS), overdue_conditions=0)
 
 
 def _add(row: ExitSummaryRow, r: ExitCheckout, today: date) -> None:

@@ -36,7 +36,7 @@ def main():
             for name, code, role in people:
                 fails = random.sample(range(1, 13), k=random.choice([0, 0, 1, 2]))
                 checklist = [{"n": n, "answer": "NO" if n in fails else "YES", "remarks": "Pending" if n in fails else ""} for n in range(1, 13)]
-                items = [{"item": c, "returned": random.random() > 0.08, "condition": "Good", "clearance": ""} for c in ("FINAL_SYNC", "NO_UNSYNCED", "TABLET", "POWER_SIM", "ID_LETTER", "SD_CARD", "PARADATA")]
+                items = [{"item": c, "returned": random.random() > 0.08, "condition": "Good", "clearance": ""} for c in ("FINAL_SYNC", "NO_UNSYNCED", "TABLET", "POWER_SIM", "PARADATA")]
                 stage = random.choices(["DRAFT", "SUBMITTED", "NATIONAL_SIGNED", "CLEARED"], [1, 2, 2, 5])[0]
                 r = ExitCheckout(
                     district_id=d.id, team_id=t.id, staff_name=name, login_id=code, role=role, sa_ea_codes=t.code,

@@ -16,7 +16,8 @@ def checkout_body(**over):
         "enumerator_conduct": "Diligent",
         "items": [
             {"item": "TABLET", "returned": True, "condition": "Good", "clearance": ""},
-            {"item": "SD_CARD", "returned": False, "condition": "Lost", "clearance": "Deduct"},
+            {"item": "POWER_SIM", "returned": False, "condition": "Lost", "clearance": "Deduct"},
+            {"item": "SD_CARD", "returned": False, "condition": "Old row", "clearance": ""},
         ],
         "approvals": [{"role": "DISTRICT_FC", "name": "A. Koroma", "comment": "", "signed_on": date.today().isoformat()}],
     }
@@ -169,7 +170,7 @@ def test_listing_and_summaries(client, users, chain):  # noqa: F811
     d = client.get("/api/v1/exit-checkouts/summary", params={"level": "district"}, headers=users["wau"]).json()
     assert d["title"] == "Western Area Urban" and d["totals"]["total"] == 2 and d["totals"]["supervisors"] == 1
     assert d["totals"]["cleared"] == 1 and d["totals"]["cleared_payment"] == 1 and d["totals"]["draft"] == 1
-    assert d["totals"]["checklist_no"][2] == 1 and d["totals"]["checklist_no"][8] == 1 and d["totals"]["items_missing"][5] == 2
+    assert d["totals"]["checklist_no"][2] == 1 and d["totals"]["checklist_no"][8] == 1 and d["totals"]["items_missing"][3] == 2 and len(d["totals"]["items_missing"]) == 5
     assert d["expected_staff"] == 3  # 1 supervisor + 2 enumerators in the WAU roster
 
     g = client.get("/api/v1/exit-checkouts/summary", params={"level": "region"}, headers=users["regional"]).json()

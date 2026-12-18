@@ -24,10 +24,10 @@ ITEMS = [
     ("NO_UNSYNCED", "No unsynchronised or unresolved cases remain on the device."),
     ("TABLET", "Tablet and its accessories"),
     ("POWER_SIM", "Power bank and charger, SIM card"),
-    ("ID_LETTER", "ID card, letter of introduction"),
-    ("SD_CARD", "SD card"),
     ("PARADATA", "Paradata sync status and backup census data"),
 ]
+
+ITEM_CODES = {code for code, _ in ITEMS}  # rows of items no longer on the form are dropped
 
 # The steps in order: the Zonal officer certifies, the District DQM and the Deputy confirm (either may be first),
 # the Regional DQM confirms last.
@@ -254,7 +254,7 @@ class ExitSummaryRow(BaseModel):
     conditional: int
     not_cleared: int
     checklist_no: list[int]  # 12 counts, one per requirement
-    items_missing: list[int]  # 7 counts, one per item
+    items_missing: list[int]  # one count per item
     overdue_conditions: int  # NOT_CLEARED/CONDITIONAL with deadline passed
 
 
