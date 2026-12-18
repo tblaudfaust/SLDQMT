@@ -21,7 +21,6 @@ CHECKLIST = [
 
 ITEMS = [
     ("FINAL_SYNC", "Final supervisor to central server synchronisation completed."),
-    ("NO_UNSYNCED", "No unsynchronised or unresolved cases remain on the device."),
     ("TABLET", "Tablet and its accessories"),
     ("POWER_SIM", "Power bank and charger, SIM card"),
     ("PARADATA", "Paradata sync status and backup census data"),
