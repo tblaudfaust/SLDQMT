@@ -312,6 +312,11 @@ def update(db: Session, user: User, perms: set[str], checkout_id: int, body: Che
     return r
 
 
+def _no_serial(r: ExitCheckout) -> list[str]:
+    """The posts of the tablet pack whose serial number is not filled in."""
+    return [x.post for x in _loads(r.pack, PackRow) if not x.serial.strip()]
+
+
 def submit(db: Session, user: User, perms: set[str], checkout_id: int) -> ExitCheckout:
     _need(perms, "exit_checkouts.submit")
     if step_of(user) != "ZONAL_DQM":
@@ -328,6 +333,8 @@ def submit(db: Session, user: User, perms: set[str], checkout_id: int) -> ExitCh
     missing = [n for n, _ in CHECKLIST if not any(c.n == n and c.answer for c in _loads(r.checklist, ChecklistRow))]
     if missing:
         raise HTTPException(400, f"Answer Yes or No for checklist item(s) {', '.join(map(str, missing))} before submitting")
+    if _no_serial(r):
+        raise HTTPException(400, f"Type the tablet serial number for: {', '.join(_no_serial(r))}")
     r.status = CheckoutStatus.SUBMITTED
     r.submitted_by = user.id
     r.submitted_at = _now()
@@ -366,6 +373,8 @@ def confirm(db: Session, user: User, perms: set[str], checkout_id: int, comment:
     no = exit_staff.with_a_no(r, exit_staff.covered(db, [r])[r.id])
     if no:
         raise HTTPException(409, f"The checklist has a No for: {', '.join(p['name'] for p in no)}. Return them for correction before signing")
+    if _no_serial(r):
+        raise HTTPException(409, f"The tablet serial number is missing for: {', '.join(_no_serial(r))}. Return the check-out for correction before signing")
     _set_approvals(r, [a for a in rows if a.role != step] + [_signature(user, step, comment)])
     if step == "REGIONAL_DQM":  # the last step: the District Statistician and the National Field Coordinator see it from now on
         r.status = CheckoutStatus.NATIONAL_SIGNED

@@ -286,7 +286,11 @@ def test_tablet_pack(client, admin, chain, users):  # noqa: F811
     assert r.status_code == 201, r.text
     cid = r.json()["id"]
     assert [(x["post"], x["serial"], x["no_password"], x["returned"]) for x in r.json()["pack"]] == [(SA, "R9-001", True, True), (f"{EA1}01", "R9-002", True, False), (f"{EA1}02", "", False, False)]
-    post(client, chain["zonal"], cid, "submit")
+    r = post(client, chain["zonal"], cid, "submit")
+    assert r.status_code == 400 and f"{EA1}02" in r.text  # every tablet needs its serial number
+    body["pack"][2]["serial"] = "R9-003"
+    assert client.put(f"/api/v1/exit-checkouts/{cid}", json=body, headers=chain["zonal"]).status_code == 200
+    assert post(client, chain["zonal"], cid, "submit").status_code == 200
     wb = load_workbook(io.BytesIO(client.get(f"/api/v1/exit-checkouts/{cid}/export", params={"format": "xlsx"}, headers=chain["zonal"]).content))
     ws = next(w for w in wb if w.title.startswith("Tablet pack"))
     assert any(row[2] == f"{EA1}02" and row[1] == "Support enum." for row in ws.iter_rows(values_only=True))

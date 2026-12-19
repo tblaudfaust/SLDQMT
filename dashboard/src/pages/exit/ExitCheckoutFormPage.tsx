@@ -151,6 +151,7 @@ export default function ExitCheckoutFormPage() {
   const setApproval = (role: string, patch: Partial<ApprovalRow>) => upd({ approvals: [...form.approvals.filter((r) => r.role !== role), { ...approval(role), ...patch }] });
   const pack = packRows();
   const setPack = (post: string, patch: Partial<PackRow>) => upd({ pack: pack.map((x) => (x.post === post ? { ...x, ...patch } : x)) });
+  const noSerial = pack.filter((x) => !x.serial.trim()).map((x) => x.post);  // every tablet needs its serial number
   const packEnumerators = pack.filter((x) => x.role === "ENUMERATOR").length;
   const packTeam = teams.data?.find((t) => t.id === form.team_id);
   const packDistrict = c?.district ?? districts.data?.find((d) => d.id === form.district_id)?.name ?? "";
@@ -301,7 +302,7 @@ export default function ExitCheckoutFormPage() {
                         <td className="border border-slate-700 px-2 py-1">{i + 1}</td>
                         <td className="border border-slate-700 px-2 py-1">{x.role === "SUPERVISOR" ? "Supervisor" : support ? "Support enum." : "Enumerator"}</td>
                         <td className="border border-slate-700 px-2 py-1 font-mono font-bold text-red-700">{x.post}</td>
-                        <td className="border border-slate-700 px-2 py-1"><input aria-label={`Serial No. ${x.post}`} className={cell} disabled={ro} value={x.serial} maxLength={64} onChange={(e) => setPack(x.post, { serial: e.target.value })} /></td>
+                        <td className="border border-slate-700 px-2 py-1"><input aria-label={`Serial No. ${x.post}`} className={clsx(cell, !x.serial.trim() && "border-red-500")} disabled={ro} value={x.serial} maxLength={64} onChange={(e) => setPack(x.post, { serial: e.target.value })} /></td>
                         <td className="border border-slate-700 px-2 py-1"><input type="checkbox" aria-label={`No password ${x.post}`} className="h-4 w-4" disabled={ro} checked={x.no_password} onChange={(e) => setPack(x.post, { no_password: e.target.checked })} /></td>
                         <td className="border border-slate-700 px-2 py-1"><input type="checkbox" aria-label={`Returned ${x.post}`} className="h-4 w-4" disabled={ro} checked={x.returned} onChange={(e) => setPack(x.post, { returned: e.target.checked })} /></td>
                       </tr>
@@ -333,13 +334,13 @@ export default function ExitCheckoutFormPage() {
         {editable && (
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button className="btn-outline" disabled={save.isPending} onClick={() => save.mutate(false)}>{isNew ? "Save draft" : "Save"}</button>
-            {canSubmit && <button className="btn-primary" disabled={save.isPending || !packed} onClick={() => save.mutate(true)}>Save and certify (submit)</button>}
+            {canSubmit && <button className="btn-primary" disabled={save.isPending || !packed || noSerial.length > 0} title={noSerial.length ? `Serial No. missing: ${noSerial.join(", ")}` : undefined} onClick={() => save.mutate(true)}>Save and certify (submit)</button>}
           </div>
         )}
         {(c?.can_confirm || c?.can_return) && (
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
             <input aria-label="Comment" className="input md:w-96" placeholder={c.can_confirm ? "Comment (required to return)" : "What must be corrected"} value={comment} onChange={(e) => setComment(e.target.value)} />
-            {c.can_confirm && <button className="btn-primary" disabled={confirmStep.isPending || held.length > 0 || !packed} title={held.length ? `"No" in checklist: ${held.map((p) => p.name).join(", ")}` : undefined} onClick={() => confirmStep.mutate()}>Confirm and validate</button>}
+            {c.can_confirm && <button className="btn-primary" disabled={confirmStep.isPending || held.length > 0 || !packed || noSerial.length > 0} title={held.length ? `"No" in checklist: ${held.map((p) => p.name).join(", ")}` : noSerial.length ? `Serial No. missing: ${noSerial.join(", ")}` : undefined} onClick={() => confirmStep.mutate()}>Confirm and validate</button>}
             {c.can_return && <button className="btn-outline text-red-700" disabled={!comment.trim() || (several && !back.length) || sendBack.isPending} onClick={() => { if (confirm(part ? `Return for correction: ${left.filter((p) => back.includes(p.key)).map((p) => p.name).join(", ")}?` : "Return this check-out for correction? All signatures are removed and it must be certified again.")) sendBack.mutate(); }}>Return for correction{several ? ` (${back.length})` : ""}</button>}
           </div>
         )}
