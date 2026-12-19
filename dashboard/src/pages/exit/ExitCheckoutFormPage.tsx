@@ -292,7 +292,7 @@ export default function ExitCheckoutFormPage() {
             <div className="px-3 pb-2 text-sm uppercase text-slate-700"><span className="mr-6">Tablets in pack: {pack.length}</span><span className="mr-6">Power banks: {pack.length}</span><span>Chargers: {pack.length}</span></div>
             <div className="overflow-x-auto px-3 pb-3">
               <table className="w-full border-collapse text-sm">
-                <thead><tr className="bg-sky-100 text-center">{["Pos.", "Role", "Supervisor / Enumerator ID", "Serial No.", "No password", "Returned"].map((h) => <th key={h} className="border border-slate-700 px-2 py-1.5 font-bold">{h}</th>)}</tr></thead>
+                <thead><tr className="bg-sky-100 text-center">{["Pos.", "Role", "Supervisor / Enumerator ID", "No password", "Returned"].map((h) => <th key={h} className="border border-slate-700 px-2 py-1.5 font-bold">{h}</th>)}</tr></thead>
                 <tbody>
                   {pack.map((x, i) => {
                     const support = x.role === "ENUMERATOR" && !x.post.endsWith("01");
@@ -301,7 +301,6 @@ export default function ExitCheckoutFormPage() {
                         <td className="border border-slate-700 px-2 py-1">{i + 1}</td>
                         <td className="border border-slate-700 px-2 py-1">{x.role === "SUPERVISOR" ? "Supervisor" : support ? "Support enum." : "Enumerator"}</td>
                         <td className="border border-slate-700 px-2 py-1 font-mono font-bold text-red-700">{x.post}</td>
-                        <td className="border border-slate-700 px-2 py-1"><input aria-label={`Serial No. ${x.post}`} className={cell} disabled={ro} value={x.serial} maxLength={64} onChange={(e) => setPack(x.post, { serial: e.target.value })} /></td>
                         <td className="border border-slate-700 px-2 py-1"><input type="checkbox" aria-label={`No password ${x.post}`} className="h-4 w-4" disabled={ro} checked={x.no_password} onChange={(e) => setPack(x.post, { no_password: e.target.checked })} /></td>
                         <td className="border border-slate-700 px-2 py-1"><input type="checkbox" aria-label={`Returned ${x.post}`} className="h-4 w-4" disabled={ro} checked={x.returned} onChange={(e) => setPack(x.post, { returned: e.target.checked })} /></td>
                       </tr>

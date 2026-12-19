@@ -742,8 +742,8 @@ def export_checkout(db: Session, user: User, checkout_id: int) -> report_service
         report_service.Sheet("C. Final sync and retrieval", ["Item issued", "Returned", "Condition / remarks", "Final clearance status"], [
             [text, "Yes" if items.get(code) and items[code].returned else ("No" if items.get(code) and items[code].returned is False else ""), items[code].condition if items.get(code) else "", items[code].clearance if items.get(code) else ""] for code, text in ITEMS
         ] + [["Comment on the integrity, conduct and attitude of the supervisor", "", f(o.supervisor_conduct), ""]]),
-        *([report_service.Sheet("Tablet pack", ["Pos.", "Role", "Supervisor / Enumerator ID", "Serial No.", "No password", "Returned"], [
-            [n, "Supervisor" if x.role == StaffRole.SUPERVISOR else "Enumerator" if x.post.endswith("01") else "Support enum.", x.post, x.serial, "X" if x.no_password else "", "X" if x.returned else ""] for n, x in enumerate(o.pack, 1)
+        *([report_service.Sheet("Tablet pack", ["Pos.", "Role", "Supervisor / Enumerator ID", "No password", "Returned"], [
+            [n, "Supervisor" if x.role == StaffRole.SUPERVISOR else "Enumerator" if x.post.endswith("01") else "Support enum.", x.post, "X" if x.no_password else "", "X" if x.returned else ""] for n, x in enumerate(o.pack, 1)
         ])] if o.pack else []),
         report_service.Sheet("Certification and approval", ["Role", "Name", "Designation", "Comment", "Signed on"], [
             [text, approvals[code].name if approvals.get(code) else "", approvals[code].designation if approvals.get(code) else "", approvals[code].comment if approvals.get(code) else "", approvals[code].signed_on.isoformat() if approvals.get(code) and approvals[code].signed_on else ""]
