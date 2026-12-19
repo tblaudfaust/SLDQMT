@@ -5,7 +5,6 @@ import { AlertTriangle, BadgeCheck, Menu, X, BarChart3, CalendarCheck, Clipboard
 import clsx from "clsx";
 import { useAuth } from "../auth/AuthContext";
 import { isMeSite } from "../brand";
-import AnalyticsMenu from "./AnalyticsMenu";
 import ChangePasswordDialog from "./ChangePasswordDialog";
 import SiteFooter from "./SiteFooter";
 
@@ -52,15 +51,9 @@ export default function Layout() {
           <div className="text-xl font-bold leading-tight">{isIncidentRole ? "Census Incident Log" : isMeSite || user?.role === "ME" || user?.role === "ME_DISTRICT" || user?.role === "ME_REGIONAL" || user?.role === "ME_DAILY" ? "Monitoring & Evaluation" : "Data Quality Management"}</div>
         </div>
         <nav className="flex-1 space-y-1 px-2">
-          {can("analytics.view") && (
-            <>
-              <div className="px-3 pt-1 pb-1 text-base font-bold text-white">Daily DQM reporting</div>
-              <AnalyticsMenu />
-            </>
-          )}
           {(can("exit_checkouts.view") || can("exit_checkouts.approved")) && (
             <>
-              <div className="px-3 pt-5 pb-1 text-base font-bold text-white">Field exit protocol</div>
+              <div className="px-3 pt-1 pb-1 text-base font-bold text-white">Field exit protocol</div>
               <NavLink to="/dqm/exit" end className={link}><ClipboardCheck size={16} /> Check-outs</NavLink>
               <NavLink to={isNational ? "/dqm/exit/summary/national" : isRegionalUp ? "/dqm/exit/summary/region" : "/dqm/exit/summary/district"} className={link}><BarChart3 size={16} /> Exit summary</NavLink>
               <NavLink to="/dqm/exit/payment" className={link}><BadgeCheck size={16} /> Payment report</NavLink>
