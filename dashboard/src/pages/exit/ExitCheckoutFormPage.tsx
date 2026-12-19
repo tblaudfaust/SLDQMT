@@ -30,6 +30,13 @@ export default function ExitCheckoutFormPage() {
   const [error, setError] = useState<unknown>(null);
   const [comment, setComment] = useState("");
   const [qr, setQr] = useState(false);
+  const [packed, setPacked] = useState(false);  // the officer's tick before certifying or confirming
+  const tick = (
+    <div className="mt-3 text-sm">
+      <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-slate-700"><input type="checkbox" checked={packed} onChange={(e) => setPacked(e.target.checked)} /> I confirm</label>
+      {packed && <div role="alert" className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-3 font-semibold text-amber-900">Warning: please make sure tablets are packed, labelled by team and no PIN lock on any.</div>}
+    </div>
+  );
   const [picked, setPicked] = useState<string[] | null>(null);  // staff ticked to be returned; null = those with a No
   const [decision, setDecision] = useState<ClearanceDecision | "">("");
   const [issues, setIssues] = useState("");
@@ -282,16 +289,17 @@ export default function ExitCheckoutFormPage() {
             })}
           </tbody>
         </table>
+        {((editable && canSubmit) || c?.can_confirm) && tick}
         {editable && (
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button className="btn-outline" disabled={save.isPending} onClick={() => save.mutate(false)}>{isNew ? "Save draft" : "Save"}</button>
-            {canSubmit && <button className="btn-primary" disabled={save.isPending} onClick={() => save.mutate(true)}>Save and certify (submit)</button>}
+            {canSubmit && <button className="btn-primary" disabled={save.isPending || !packed} onClick={() => save.mutate(true)}>Save and certify (submit)</button>}
           </div>
         )}
         {(c?.can_confirm || c?.can_return) && (
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
             <input aria-label="Comment" className="input md:w-96" placeholder={c.can_confirm ? "Comment (required to return)" : "What must be corrected"} value={comment} onChange={(e) => setComment(e.target.value)} />
-            {c.can_confirm && <button className="btn-primary" disabled={confirmStep.isPending || held.length > 0} title={held.length ? `"No" in checklist: ${held.map((p) => p.name).join(", ")}` : undefined} onClick={() => confirmStep.mutate()}>Confirm and validate</button>}
+            {c.can_confirm && <button className="btn-primary" disabled={confirmStep.isPending || held.length > 0 || !packed} title={held.length ? `"No" in checklist: ${held.map((p) => p.name).join(", ")}` : undefined} onClick={() => confirmStep.mutate()}>Confirm and validate</button>}
             {c.can_return && <button className="btn-outline text-red-700" disabled={!comment.trim() || (several && !back.length) || sendBack.isPending} onClick={() => { if (confirm(part ? `Return for correction: ${left.filter((p) => back.includes(p.key)).map((p) => p.name).join(", ")}?` : "Return this check-out for correction? All signatures are removed and it must be certified again.")) sendBack.mutate(); }}>Return for correction{several ? ` (${back.length})` : ""}</button>}
           </div>
         )}
