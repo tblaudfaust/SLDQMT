@@ -3,14 +3,14 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import clsx from "clsx";
 import { ApiError, api, download, fmt, fmtDate } from "../../api/client";
-import type { ApprovalRow, Checkout, CheckoutIn, ChecklistRow, ClearanceDecision, District, ExitOptions, EaChecklist, ItemRow, Team, TeamEa, TeamStaff } from "../../api/types";
+import type { ApprovalRow, Checkout, CheckoutIn, ChecklistRow, ClearanceDecision, District, ExitOptions, EaChecklist, ItemRow, PackRow, Team, TeamEa, TeamStaff } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
 import { TeamPicker } from "../../components/TeamPicker";
 import { Card, ErrorBox, Field, Spinner } from "../../components/ui";
 import QrDialog from "../../components/QrDialog";
 import { CheckoutStatusPill, PaymentPill } from "./ExitCheckoutsPage";
 
-const emptyForm = (): CheckoutIn => ({ district_id: null, team_id: null, staff_name: "", login_id: "", role: "SUPERVISOR", sa_ea_codes: "", checklist: [], ea_checklists: [], enumerator_conduct: "", items: [], supervisor_conduct: "", approvals: [] });
+const emptyForm = (): CheckoutIn => ({ district_id: null, team_id: null, staff_name: "", login_id: "", role: "SUPERVISOR", sa_ea_codes: "", checklist: [], ea_checklists: [], enumerator_conduct: "", items: [], supervisor_conduct: "", pack: [], approvals: [] });
 
 export default function ExitCheckoutFormPage() {
   const { id } = useParams();
@@ -46,7 +46,7 @@ export default function ExitCheckoutFormPage() {
   useEffect(() => {
     if (existing.data) {
       const e = existing.data;
-      setForm({ district_id: e.district_id, team_id: e.team_id, staff_name: e.staff_name, login_id: e.login_id, role: e.role, sa_ea_codes: e.sa_ea_codes, checklist: e.checklist, ea_checklists: e.ea_checklists, enumerator_conduct: e.enumerator_conduct, items: e.items, supervisor_conduct: e.supervisor_conduct, approvals: e.approvals });
+      setForm({ district_id: e.district_id, team_id: e.team_id, staff_name: e.staff_name, login_id: e.login_id, role: e.role, sa_ea_codes: e.sa_ea_codes, checklist: e.checklist, ea_checklists: e.ea_checklists, enumerator_conduct: e.enumerator_conduct, items: e.items, supervisor_conduct: e.supervisor_conduct, pack: e.pack ?? [], approvals: e.approvals });
     }
   }, [existing.data]);
   useEffect(() => {
@@ -79,9 +79,17 @@ export default function ExitCheckoutFormPage() {
   const del = useMutation({ mutationFn: () => api.delete<Checkout>(`/exit-checkouts/${id}`, { reason }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["exit-checkouts"] }); qc.invalidateQueries({ queryKey: ["exit-checkout", id] }); setReason(""); setError(null); }, onError: setError });
   const restore = useMutation({ mutationFn: () => api.post<Checkout>(`/exit-checkouts/${id}/restore`), onSuccess: () => { qc.invalidateQueries({ queryKey: ["exit-checkouts"] }); qc.invalidateQueries({ queryKey: ["exit-checkout", id] }); setError(null); }, onError: setError });
 
+  // the tablet pack: the supervisor and the enumerators of the ticked EAs, with what was already filled in
+  const packRows = (): PackRow[] => {
+    const codes = form.ea_checklists.map((t) => t.code);
+    const listed = !editable || !staff.data ? [] : staff.data.filter((p) => p.post && (p.role === "SUPERVISOR" ? form.role === "SUPERVISOR" : !!p.ea_code && codes.includes(p.ea_code)));
+    if (!listed.length) return form.pack;
+    return listed.map((p) => form.pack.find((x) => x.post === p.post) ?? { post: p.post!, role: p.role, serial: "", no_password: false, returned: false });
+  };
+
   const save = useMutation({
     mutationFn: async (submitAfter: boolean) => {
-      const body = { ...form, login_id: form.login_id || null, sa_ea_codes: form.sa_ea_codes || null, enumerator_conduct: form.enumerator_conduct || null, supervisor_conduct: form.supervisor_conduct || null };
+      const body = { ...form, pack: packRows(), login_id: form.login_id || null, sa_ea_codes: form.sa_ea_codes || null, enumerator_conduct: form.enumerator_conduct || null, supervisor_conduct: form.supervisor_conduct || null };
       const saved = isNew ? await api.post<Checkout>("/exit-checkouts", body) : await api.put<Checkout>(`/exit-checkouts/${id}`, body);
       if (!submitAfter) return saved;
       try {
@@ -141,6 +149,11 @@ export default function ExitCheckoutFormPage() {
   const setItem = (code: string, patch: Partial<ItemRow>) => upd({ items: [...form.items.filter((r) => r.item !== code), { ...item(code), ...patch }] });
   const approval = (role: string): ApprovalRow => form.approvals.find((r) => r.role === role) ?? { role, name: "", comment: "", signed_on: null };
   const setApproval = (role: string, patch: Partial<ApprovalRow>) => upd({ approvals: [...form.approvals.filter((r) => r.role !== role), { ...approval(role), ...patch }] });
+  const pack = packRows();
+  const setPack = (post: string, patch: Partial<PackRow>) => upd({ pack: pack.map((x) => (x.post === post ? { ...x, ...patch } : x)) });
+  const packEnumerators = pack.filter((x) => x.role === "ENUMERATOR").length;
+  const packTeam = teams.data?.find((t) => t.id === form.team_id);
+  const packDistrict = c?.district ?? districts.data?.find((d) => d.id === form.district_id)?.name ?? "";
   const cell = "input px-2 py-1";
   const yesNo = (value: boolean | null | "YES" | "NO", onChange: (v: "YES" | "NO") => void, disabled: boolean) => (
     <div className="flex gap-1">
@@ -272,6 +285,33 @@ export default function ExitCheckoutFormPage() {
 
       <Card title="Certification and approval" className="mb-4">
         {c?.return_reason && <div className="mb-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800"><b>Returned for correction</b> by {c.returned_name} {fmt(c.returned_at)}: {c.return_reason}{c.split_from && <> · <Link className="underline" to={`/dqm/exit/${c.split_from}`}>Team check-out</Link></>}</div>}
+        {pack.length > 0 && (
+          <div className="mb-4 overflow-hidden rounded-md border border-slate-300">
+            <div className="bg-navy px-3 py-2 text-center text-lg font-bold tracking-wide text-white">{pack[0].role === "SUPERVISOR" ? "SUPERVISOR" : "ENUMERATOR"} ID&nbsp;&nbsp;{pack[0].post}</div>
+            <div className="px-3 pt-2 text-sm font-bold uppercase text-slate-900"><span className="mr-6">District: {packDistrict}</span>{packTeam?.chiefdom && <span className="mr-6">Chiefdom: {packTeam.chiefdom}</span>}<span className="normal-case">SA PACK: {pack.length - packEnumerators} supervisor + {packEnumerators} enumerators</span></div>
+            <div className="px-3 pb-2 text-sm uppercase text-slate-700"><span className="mr-6">Tablets in pack: {pack.length}</span><span className="mr-6">Power banks: {pack.length}</span><span>Chargers: {pack.length}</span></div>
+            <div className="overflow-x-auto px-3 pb-3">
+              <table className="w-full border-collapse text-sm">
+                <thead><tr className="bg-sky-100 text-center">{["Pos.", "Role", "Supervisor / Enumerator ID", "Serial No.", "No password", "Returned"].map((h) => <th key={h} className="border border-slate-700 px-2 py-1.5 font-bold">{h}</th>)}</tr></thead>
+                <tbody>
+                  {pack.map((x, i) => {
+                    const support = x.role === "ENUMERATOR" && !x.post.endsWith("01");
+                    return (
+                      <tr key={x.post} className={clsx("text-center", support && "bg-amber-100")}>
+                        <td className="border border-slate-700 px-2 py-1">{i + 1}</td>
+                        <td className="border border-slate-700 px-2 py-1">{x.role === "SUPERVISOR" ? "Supervisor" : support ? "Support enum." : "Enumerator"}</td>
+                        <td className="border border-slate-700 px-2 py-1 font-mono font-bold text-red-700">{x.post}</td>
+                        <td className="border border-slate-700 px-2 py-1"><input aria-label={`Serial No. ${x.post}`} className={cell} disabled={ro} value={x.serial} maxLength={64} onChange={(e) => setPack(x.post, { serial: e.target.value })} /></td>
+                        <td className="border border-slate-700 px-2 py-1"><input type="checkbox" aria-label={`No password ${x.post}`} className="h-4 w-4" disabled={ro} checked={x.no_password} onChange={(e) => setPack(x.post, { no_password: e.target.checked })} /></td>
+                        <td className="border border-slate-700 px-2 py-1"><input type="checkbox" aria-label={`Returned ${x.post}`} className="h-4 w-4" disabled={ro} checked={x.returned} onChange={(e) => setPack(x.post, { returned: e.target.checked })} /></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
         <table className="table">
           <thead><tr><th>Role</th><th>Name</th><th>Comment</th><th className="w-40">Signed on</th></tr></thead>
           <tbody>

@@ -54,6 +54,8 @@ class ExitCheckout(TimestampMixin, Base):
     # C. Supervisor final sync and retrieval: JSON [{item, returned, condition, clearance}]
     items: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     supervisor_conduct: Mapped[str | None] = mapped_column(Text)
+    # The tablet pack of the SA, one row per post: JSON [{post, role, serial, no_password, returned}]
+    pack: Mapped[str | None] = mapped_column(Text)
 
     # Certification and approval: one row per signed step, written by the server from the signed-in officer
     approvals: Mapped[str] = mapped_column(Text, default="[]", nullable=False)

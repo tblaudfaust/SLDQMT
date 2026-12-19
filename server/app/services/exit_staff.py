@@ -69,10 +69,10 @@ def register(db: Session, team_ids: set[int]) -> dict[int, list[dict]]:
         if enumerator_id is not None:
             linked[enumerator_id] = code
     for s in db.execute(select(Supervisor).where(Supervisor.team_id.in_(team_ids), Supervisor.active.is_(True)).order_by(Supervisor.id)).scalars():
-        out[s.team_id].append({"role": "SUPERVISOR", "name": s.name, "login_id": s.login_id, "phone": s.phone, "ea_code": None})
+        out[s.team_id].append({"role": "SUPERVISOR", "name": s.name, "login_id": s.login_id, "phone": s.phone, "ea_code": None, "post": s.external_id})
     for e in db.execute(select(Enumerator).where(Enumerator.team_id.in_(team_ids), Enumerator.active.is_(True)).order_by(Enumerator.external_id, Enumerator.id)).scalars():
         prefix = (e.external_id or "")[:10]  # a post number is the EA code plus 01 (primary) or 02, 03... (support)
-        out[e.team_id].append({"role": "ENUMERATOR", "name": e.name, "login_id": e.login_id, "phone": e.phone, "ea_code": prefix if prefix in codes else linked.get(e.id)})
+        out[e.team_id].append({"role": "ENUMERATOR", "name": e.name, "login_id": e.login_id, "phone": e.phone, "ea_code": prefix if prefix in codes else linked.get(e.id), "post": e.external_id})
     return out
 
 

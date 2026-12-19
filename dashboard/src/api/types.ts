@@ -434,7 +434,8 @@ export type ClearanceDecision = "CLEARED_PAYMENT" | "CLEARED_REDEPLOYMENT" | "CO
 
 export interface ChecklistRow { n: number; answer: "YES" | "NO" | null; remarks: string }
 export interface EaChecklist { code: string; name: string; checklist: ChecklistRow[] }
-export interface TeamStaff { role: StaffRole; name: string; login_id: string | null; ea_code: string | null }
+export interface TeamStaff { role: StaffRole; name: string; login_id: string | null; ea_code: string | null; post?: string | null }
+export interface PackRow { post: string; role: StaffRole; serial: string; no_password: boolean; returned: boolean }
 export interface TeamEa { code: string; name: string; enumerator: string | null }
 export interface ItemRow { item: string; returned: boolean | null; condition: string; clearance: string }
 export interface ApprovalRow { role: string; name: string; comment: string; signed_on: string | null; signed_by?: number | null; designation?: string }
@@ -451,6 +452,7 @@ export interface CheckoutIn {
   enumerator_conduct: string | null;
   items: ItemRow[];
   supervisor_conduct: string | null;
+  pack: PackRow[];
   approvals: ApprovalRow[];
 }
 

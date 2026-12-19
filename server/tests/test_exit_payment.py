@@ -8,7 +8,7 @@ from openpyxl import load_workbook
 from tests.conftest import auth, login
 from tests.test_dqm_reports import users  # noqa: F401
 from tests.test_exit_checkouts import OWN, approve, chain, checkout_body, post  # noqa: F401
-from tests.test_staff_register import EA1, EA2, frame, register, row, send
+from tests.test_staff_register import EA1, EA2, SA, frame, register, row, send
 
 URL = "/api/v1/exit-checkouts/staff-report"
 
@@ -271,3 +271,26 @@ def test_register_corrects_names_on_check_outs(client, admin, chain, users):  # 
     assert send(client, admin, fixed)["checkouts"] == 1
     assert names(client, chain["ds"]) == ["Test Supervisor Corrected", "First Primary", "First Support Corrected"]  # a new person on a post replaces nobody
     assert send(client, admin, fixed)["checkouts"] == 0
+
+
+def test_tablet_pack(client, admin, chain, users):  # noqa: F811
+    """The SA's tablets: the posts come from the register, the Zonal officer fills in the rest, a person returned alone keeps their row."""
+    team = frame(client, admin, users)
+    send(client, admin, register(row(f"{EA1}01", "PHC2026-000002", "First Primary"), row(f"{EA1}02", "PHC2026-000003", "First Support")))
+    people = client.get(f"/api/v1/exit-checkouts/teams/{team}/staff", headers=chain["zonal"]).json()
+    assert [p["post"] for p in people][:3] == [SA, f"{EA1}01", f"{EA1}02"]
+    full = [{"n": i, "answer": "YES", "remarks": ""} for i in range(1, 13)]
+    pack = [{"post": SA, "role": "SUPERVISOR", "serial": "R9-001", "no_password": True, "returned": True}, {"post": f"{EA1}01", "role": "ENUMERATOR", "serial": "R9-002", "no_password": True, "returned": False}, {"post": f"{EA1}02", "role": "ENUMERATOR"}]
+    body = checkout_body(team_id=team, role="SUPERVISOR", staff_name="Test Supervisor", login_id="PHC2026-000001", checklist=[], ea_checklists=[{"code": EA1, "checklist": full}], pack=pack)
+    r = client.post("/api/v1/exit-checkouts", json=body, headers=chain["zonal"])
+    assert r.status_code == 201, r.text
+    cid = r.json()["id"]
+    assert [(x["post"], x["serial"], x["no_password"], x["returned"]) for x in r.json()["pack"]] == [(SA, "R9-001", True, True), (f"{EA1}01", "R9-002", True, False), (f"{EA1}02", "", False, False)]
+    post(client, chain["zonal"], cid, "submit")
+    wb = load_workbook(io.BytesIO(client.get(f"/api/v1/exit-checkouts/{cid}/export", params={"format": "xlsx"}, headers=chain["zonal"]).content))
+    ws = next(w for w in wb if w.title.startswith("Tablet pack"))
+    assert any(row[2] == f"{EA1}02" and row[1] == "Support enum." for row in ws.iter_rows(values_only=True))
+    one = next(p for p in client.get(f"/api/v1/exit-checkouts/{cid}", headers=chain["lead"]).json()["staff"] if p["name"] == "First Primary")
+    assert post(client, chain["lead"], cid, "return", reason="Tablet", staff=[one["key"]]).status_code == 200
+    moved = next(p for p in client.get(f"/api/v1/exit-checkouts/{cid}", headers=chain["lead"]).json()["staff"] if p["name"] == "First Primary")["returned_to"]
+    assert [x["post"] for x in client.get(f"/api/v1/exit-checkouts/{moved}", headers=chain["zonal"]).json()["pack"]] == [f"{EA1}01"]

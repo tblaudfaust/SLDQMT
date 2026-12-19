@@ -75,6 +75,7 @@ class TeamStaff(BaseModel):
     name: str
     login_id: str | None = None
     ea_code: str | None = None  # the enumerator's EA
+    post: str | None = None  # the supervisor or enumerator ID
 
 
 class StaffPerson(BaseModel):
@@ -99,6 +100,15 @@ class ItemRow(BaseModel):
     clearance: str = ""
 
 
+class PackRow(BaseModel):
+    """One tablet of the SA pack: the post it belongs to, its serial number and what the officers check."""
+    post: str = Field(min_length=1, max_length=32)  # the supervisor or enumerator ID
+    role: StaffRole
+    serial: str = Field(default="", max_length=64)
+    no_password: bool = False
+    returned: bool = False
+
+
 class ApprovalRow(BaseModel):
     role: str = Field(pattern="^(ZONAL_DQM|DISTRICT_DQM|DEPUTY_DQM|REGIONAL_DQM|NATIONAL_DQM|DISTRICT_FC|NATIONAL_FC)$")
     name: str = ""
@@ -120,6 +130,7 @@ class CheckoutIn(BaseModel):
     enumerator_conduct: str | None = None
     items: list[ItemRow] = []
     supervisor_conduct: str | None = None
+    pack: list[PackRow] = []
     approvals: list[ApprovalRow] = []  # only the Zonal comment is read; the rest comes from who signs
 
 
@@ -162,6 +173,7 @@ class CheckoutOut(BaseModel):
     enumerator_conduct: str | None
     items: list[ItemRow] = []
     supervisor_conduct: str | None
+    pack: list[PackRow] = []
     approvals: list[ApprovalRow] = []
     submitted_by: int | None
     submitted_at: datetime | None

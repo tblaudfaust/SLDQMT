@@ -62,7 +62,7 @@ def test_register_updates_people_and_never_geography(client, admin, users):  # n
 
     send(client, admin, content)
     got = people()
-    assert got[0] == {"role": "SUPERVISOR", "name": "Test Supervisor", "login_id": "PHC2026-000001", "ea_code": None}
+    assert got[0] == {"role": "SUPERVISOR", "name": "Test Supervisor", "login_id": "PHC2026-000001", "ea_code": None, "post": SA}
     assert [(p["name"], p["login_id"], p["ea_code"]) for p in got[1:]] == [
         ("First Primary", "PHC2026-000002", EA1), ("First Support", "PHC2026-000003", EA1), ("Enumerator 000902", None, EA2)]
     again = send(client, admin, content)

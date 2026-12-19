@@ -28,6 +28,7 @@ from app.schemas.exit_checkout import (
     ExitSummary,
     ExitSummaryRow,
     ItemRow,
+    PackRow,
     StaffReport,
     StaffReportRow,
     TeamEa,
@@ -38,7 +39,7 @@ from app.services import exit_staff, report_service
 from app.services.permission_service import effective_permissions
 from app.services.scope import assigned_team_ids_for, chiefdom_codes_for, district_ids_for, in_chiefdoms
 
-JSON_FIELDS = {"checklist": ChecklistRow, "ea_checklists": EaChecklist, "items": ItemRow, "approvals": ApprovalRow}
+JSON_FIELDS = {"checklist": ChecklistRow, "ea_checklists": EaChecklist, "items": ItemRow, "pack": PackRow, "approvals": ApprovalRow}
 
 
 def _now() -> datetime:
@@ -379,10 +380,12 @@ def _split(db: Session, r: ExitCheckout, p: dict, user: User, reason: str) -> Ex
     supervisor = p["role"] == StaffRole.SUPERVISOR.value
     eas = [e for e in _loads(r.ea_checklists, EaChecklist) if supervisor or e.code == p["ea_code"]]
     one = eas[0] if len(eas) == 1 and not supervisor else None
+    mine = {x.code for x in eas}
+    pack = [x for x in _loads(r.pack, PackRow) if supervisor or (x.role == StaffRole.ENUMERATOR and (x.post == p["post"] if p.get("post") else x.post[:10] in mine))]
     s = ExitCheckout(
         district_id=r.district_id, team_id=r.team_id, status=CheckoutStatus.DRAFT, staff_name=p["name"], login_id=p["login_id"], role=StaffRole(p["role"]),
         sa_ea_codes=p["ea_code"] or r.sa_ea_codes, checklist=json.dumps([c.model_dump(mode="json") for c in one.checklist]) if one else r.checklist,
-        ea_checklists=json.dumps([e.model_dump(mode="json") for e in eas]), items=r.items if supervisor else "[]", supervisor_conduct=r.supervisor_conduct if supervisor else None,
+        ea_checklists=json.dumps([e.model_dump(mode="json") for e in eas]), items=r.items if supervisor else "[]", pack=json.dumps([x.model_dump(mode="json") for x in pack]), supervisor_conduct=r.supervisor_conduct if supervisor else None,
         approvals="[]", created_by=r.created_by, split_from=r.id, returned_name=user.full_name, returned_at=_now(), return_reason=reason,
     )
     db.add(s)
@@ -739,6 +742,9 @@ def export_checkout(db: Session, user: User, checkout_id: int) -> report_service
         report_service.Sheet("C. Final sync and retrieval", ["Item issued", "Returned", "Condition / remarks", "Final clearance status"], [
             [text, "Yes" if items.get(code) and items[code].returned else ("No" if items.get(code) and items[code].returned is False else ""), items[code].condition if items.get(code) else "", items[code].clearance if items.get(code) else ""] for code, text in ITEMS
         ] + [["Comment on the integrity, conduct and attitude of the supervisor", "", f(o.supervisor_conduct), ""]]),
+        *([report_service.Sheet("Tablet pack", ["Pos.", "Role", "Supervisor / Enumerator ID", "Serial No.", "No password", "Returned"], [
+            [n, "Supervisor" if x.role == StaffRole.SUPERVISOR else "Enumerator" if x.post.endswith("01") else "Support enum.", x.post, x.serial, "X" if x.no_password else "", "X" if x.returned else ""] for n, x in enumerate(o.pack, 1)
+        ])] if o.pack else []),
         report_service.Sheet("Certification and approval", ["Role", "Name", "Designation", "Comment", "Signed on"], [
             [text, approvals[code].name if approvals.get(code) else "", approvals[code].designation if approvals.get(code) else "", approvals[code].comment if approvals.get(code) else "", approvals[code].signed_on.isoformat() if approvals.get(code) and approvals[code].signed_on else ""]
             for code, text in [*APPROVALS, *[x for x in OLD_APPROVALS if approvals.get(x[0]) and approvals[x[0]].name]]
