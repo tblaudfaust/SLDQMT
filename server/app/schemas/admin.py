@@ -207,6 +207,7 @@ class ImportResult(BaseModel):
     sections: int = 0
     assigned: int = 0  # SAs that received a Field Monitor / DQM assignment
     updated: int = 0  # names or attributes changed on rows that already existed
+    checkouts: int = 0  # exit check-outs whose staff names were brought in line with the staff register
     dry_run: bool = False  # nothing was saved; the counts show what applying the file would do
     removed: dict = {}  # SAs and EAs in the touched districts that the file no longer lists (kept, reported)
     rows: int

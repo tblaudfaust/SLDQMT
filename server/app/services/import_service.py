@@ -496,11 +496,15 @@ def import_staff_register(db: Session, rows: list[dict[str, str]], dry_run: bool
     shared = {c for c, posts in logins.items() if len(posts) > 1}
     if shared:
         warnings.append(f"{len(shared)} enumerator login ID(s) appear on more than one post: {some(shared)}")
+    from app.services import exit_staff  # here: exit_staff is not needed by the frame import
+
+    db.flush()
+    checkouts = exit_staff.refresh_names(db)
     if dry_run:
         db.rollback()
     else:
         db.commit()
-    return ImportResult(regions=0, districts=0, teams=0, supervisors=0, enumerators=created, eas=0, updated=updated, rows=len(rows), warnings=warnings, dry_run=dry_run)
+    return ImportResult(regions=0, districts=0, teams=0, supervisors=0, enumerators=created, eas=0, updated=updated, checkouts=checkouts, rows=len(rows), warnings=warnings, dry_run=dry_run)
 
 
 def import_reference(db: Session, filename: str, source: bytes | str | Path, default_region: str | None = None, dry_run: bool = False) -> ImportResult:

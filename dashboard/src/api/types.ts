@@ -252,6 +252,7 @@ export interface Device {
 }
 
 export interface ImportResult {
+  checkouts?: number;
   regions: number;
   districts: number;
   teams: number;

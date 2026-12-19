@@ -255,3 +255,19 @@ def test_markup_in_a_name_does_not_break_the_pdf(client, chain):  # noqa: F811
     approve(client, chain, cid)
     for url in (f"{URL}/export", f"/api/v1/exit-checkouts/{cid}/export"):
         assert client.get(url, params={"format": "pdf"}, headers=chain["national"]).status_code == 200
+
+
+def test_register_corrects_names_on_check_outs(client, admin, chain, users):  # noqa: F811
+    """The same person (same PHC code) spelt differently in a later register: the check-outs follow, after a preview."""
+    team = frame(client, admin, users)
+    send(client, admin, register(row(f"{EA1}01", "PHC2026-000002", "First Primary"), row(f"{EA1}02", "PHC2026-000003", "First Support")))
+    full = [{"n": i, "answer": "YES", "remarks": ""} for i in range(1, 13)]
+    body = checkout_body(team_id=team, role="SUPERVISOR", staff_name="Test Supervisor", login_id="PHC2026-000001", checklist=[], ea_checklists=[{"code": EA1, "checklist": full}])
+    cid = client.post("/api/v1/exit-checkouts", json=body, headers=chain["zonal"]).json()["id"]
+    approve(client, chain, cid)
+    sup = ("Test Supervisor Corrected", "030000001", "PHC2026-000001")
+    fixed = register(row(f"{EA1}01", "PHC2026-000009", "Replacement Person", supervisor=sup), row(f"{EA1}02", "PHC2026-000003", "First Support Corrected", supervisor=sup))
+    assert send(client, admin, fixed, dry_run=True)["checkouts"] == 1 and "First Support" in names(client, chain["ds"])
+    assert send(client, admin, fixed)["checkouts"] == 1
+    assert names(client, chain["ds"]) == ["Test Supervisor Corrected", "First Primary", "First Support Corrected"]  # a new person on a post replaces nobody
+    assert send(client, admin, fixed)["checkouts"] == 0

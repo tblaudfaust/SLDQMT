@@ -96,6 +96,32 @@ def covered(db: Session, rows: list[ExitCheckout]) -> dict[int, list[dict]]:
     return out
 
 
+def refresh_names(db: Session) -> int:
+    """Put the register's spelling of a name on the check-outs already recorded. People are matched on their PHC
+    code only: somebody new on a post has another code and never replaces the person who was certified. Returns the
+    number of check-outs changed."""
+    seen: dict[str, set[str]] = {}
+    for model in (Supervisor, Enumerator):
+        for login, name in db.execute(select(model.login_id, model.name).where(model.login_id.is_not(None), model.active.is_(True))):
+            if login and name:
+                seen.setdefault(login, set()).add(name)
+    names = {login: next(iter(n)) for login, n in seen.items() if len(n) == 1}  # one code under two names: left alone
+    changed = 0
+    for r in db.execute(select(ExitCheckout).where(ExitCheckout.deleted_at.is_(None))).scalars():
+        touched = False
+        if r.login_id in names and r.staff_name != names[r.login_id]:
+            r.staff_name, touched = names[r.login_id], True
+        if r.staff:
+            people = json.loads(r.staff)
+            for p in people:
+                if p.get("login_id") in names and p.get("name") != names[p["login_id"]]:
+                    p["name"], touched = names[p["login_id"]], True
+            if touched:
+                r.staff = json.dumps(people)
+        changed += touched
+    return changed
+
+
 def freeze(db: Session, r: ExitCheckout) -> None:
     people = _cover(r, register(db, {r.team_id} if r.team_id else set()).get(r.team_id, []))
     # somebody returned alone earlier keeps their own check-out

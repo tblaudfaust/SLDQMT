@@ -167,7 +167,7 @@ export default function ReferencePage() {
         {result && (
           <div className="mt-3 text-sm">
             <p className={result.dry_run ? "font-semibold text-amber-800" : "font-semibold text-green-800"}>{result.dry_run ? "Preview only, nothing saved yet." : "Applied."} Rows read: {result.rows}.</p>
-            <p>New: {result.regions} regions, {result.districts} districts, {result.chiefdoms} chiefdoms, {result.sections} sections, {result.teams} SAs, {result.supervisors} supervisors, {result.enumerators} enumerators, {result.eas} EAs. Names or attributes updated on existing rows: {result.updated}. SAs assigned to a Field Monitor / DQM: {result.assigned}.</p>
+            <p>New: {result.regions} regions, {result.districts} districts, {result.chiefdoms} chiefdoms, {result.sections} sections, {result.teams} SAs, {result.supervisors} supervisors, {result.enumerators} enumerators, {result.eas} EAs. Names or attributes updated on existing rows: {result.updated}. SAs assigned to a Field Monitor / DQM: {result.assigned}.{result.checkouts ? ` Check-outs with names updated: ${result.checkouts}.` : ""}</p>
             {(result.removed?.teams || result.removed?.eas) ? <p className="text-amber-800">In the districts this file covers, {result.removed.teams} SAs and {result.removed.eas} EAs already in the system are not in the file. They are kept, not deleted. {result.removed.ea_codes?.length ? `First EA codes: ${result.removed.ea_codes.join(", ")}.` : ""}</p> : null}
             {result.warnings.length > 0 && <ul className="mt-2 list-disc pl-5 text-amber-800">{result.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>}
           </div>
