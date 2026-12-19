@@ -61,10 +61,10 @@ function RequireAuth() {
   return <Outlet />;
 }
 
-/** The first page after sign-in: the daily DQM reporting on the data quality site, the M&E pages for M&E staff. */
+/** The first page after sign-in: the field exit protocol on the data quality site, the M&E pages for M&E staff.
+ *  Daily reports are no longer in the menu; their pages still open from a saved link. */
 function Home() {
   const { can } = useAuth();
-  if (!isMeSite && can("daily_reports.view")) return <Navigate to="/dqm/reports" replace />;
   if (!isMeSite && can("exit_checkouts.view")) return <Navigate to="/dqm/exit" replace />;
   if (can("me.view")) return <Navigate to="/me/evaluations" replace />;
   if (can("me_daily.view")) return <Navigate to="/me/daily" replace />;

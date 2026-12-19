@@ -52,11 +52,10 @@ export default function Layout() {
           <div className="text-xl font-bold leading-tight">{isIncidentRole ? "Census Incident Log" : isMeSite || user?.role === "ME" || user?.role === "ME_DISTRICT" || user?.role === "ME_REGIONAL" || user?.role === "ME_DAILY" ? "Monitoring & Evaluation" : "Data Quality Management"}</div>
         </div>
         <nav className="flex-1 space-y-1 px-2">
-          {(can("daily_reports.view") || can("analytics.view")) && (
+          {can("analytics.view") && (
             <>
               <div className="px-3 pt-1 pb-1 text-base font-bold text-white">Daily DQM reporting</div>
-              {can("daily_reports.view") && <NavLink to="/dqm/reports" className={link}><ClipboardCheck size={16} /> Daily reports</NavLink>}
-              {can("analytics.view") && <AnalyticsMenu />}
+              <AnalyticsMenu />
             </>
           )}
           {(can("exit_checkouts.view") || can("exit_checkouts.approved")) && (
