@@ -46,6 +46,7 @@ def test_payment_report(client, admin, chain, users):  # noqa: F811
         assert names(client, chain[who], payment="ALL") == [], who
     rep = client.get(URL, headers=chain["ds"]).json()
     assert rep["total"] == 3 and rep["supervisors"] == 1 and rep["enumerators"] == 2 and rep["counts"]["QUALIFIED"] == 3
+    assert rep["rows"][0]["role"] == "SUPERVISOR" and rep["rows"][0]["ea_code"] == SA[:10]  # the supervisor's own post, without the final 00
     x = rep["rows"][1]
     assert (x["login_id"], x["ea_code"], x["checkout_id"], x["payment"]) == ("PHC2026-000002", EA1, cid, "QUALIFIED") and x["phone"] and x["sa_code"] and x["approved_at"]
     assert [a["role"] for a in x["approvals"]] == ["ZONAL_DQM", "DISTRICT_DQM", "DEPUTY_DQM", "REGIONAL_DQM"]

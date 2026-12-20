@@ -542,6 +542,9 @@ def staff_report(db: Session, user: User, district_id: int | None = None, region
     people = exit_staff.covered(db, [r for r, _ in found])
     needle = (search or "").strip().lower()
     rows, seen, officer = [], set(), None
+    # a supervisor has no EA of their own: their post number without the final 00 stands in the EA code column
+    posts = {t: (code or "")[:10] for t, code in db.execute(select(Supervisor.team_id, Supervisor.external_id).where(
+        Supervisor.team_id.in_({r.team_id for r, _ in found if r.team_id}), Supervisor.active.is_(True)).order_by(Supervisor.id.desc()))}
     for r, state in found:
         signed = [a for a in _loads(r.approvals, ApprovalRow) if a.signed_by]
         own = next((a for a in signed if a.signed_by == officer_id), None)
@@ -551,6 +554,8 @@ def staff_report(db: Session, user: User, district_id: int | None = None, region
             if p.get("returned_to"):  # on a check-out of their own
                 continue
             mine = exit_staff.person_payment(r, exit_staff.key(p) in no)
+            if p["role"] == "SUPERVISOR" and not p.get("ea_code"):
+                p = {**p, "ea_code": posts.get(r.team_id) or None}
             if state != exit_staff.IN_CERTIFICATION and p["login_id"]:
                 if p["login_id"] in seen:
                     continue
