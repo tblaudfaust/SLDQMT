@@ -35,6 +35,10 @@ export default function ExitPaymentPage() {
     setBusy(format); setError(null);
     try { await download(`/exit-checkouts/staff-report/export${qs({ ...filters, format })}`, `payment-report.${format}`); } catch (e) { setError(e); } finally { setBusy(""); }
   };
+  const master = async (format: "xlsx" | "pdf") => {
+    setBusy(`m${format}`); setError(null);
+    try { await download(`/exit-checkouts/master-list/export${qs({ district_id: filters.district_id, region_id: filters.region_id, format })}`, `master-payment-list.${format}`); } catch (e) { setError(e); } finally { setBusy(""); }
+  };
   // the link carries the filters, so the person who scans it sees the same list (within their own area)
   const link = `${window.location.origin}/dqm/exit/payment${qs({ district_id: filters.district_id, region_id: filters.region_id, officer: filters.officer_id, payment: payment === "QUALIFIED" ? "" : payment })}`;
   const phone = (n: string | null) => n && <a className="text-navy" href={`tel:${n}`}>{n}</a>;
@@ -52,6 +56,8 @@ export default function ExitPaymentPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <button className="btn-outline" onClick={() => setQr(true)}><QrCode size={16} /> QR code and link</button>
+          <button className="btn-primary" disabled={!!busy} onClick={() => master("pdf")}>{busy === "mpdf" ? "Preparing…" : "Master payment list (PDF)"}</button>
+          <button className="btn-primary" disabled={!!busy} onClick={() => master("xlsx")}>{busy === "mxlsx" ? "Preparing…" : "Master payment list (Excel)"}</button>
           <button className="btn-outline" disabled={!!busy} onClick={() => save("pdf")}>{busy === "pdf" ? "Preparing…" : "PDF"}</button>
           <button className="btn-outline" disabled={!!busy} onClick={() => save("xlsx")}>{busy === "xlsx" ? "Preparing…" : "Excel"}</button>
         </div>

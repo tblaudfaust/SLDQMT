@@ -235,6 +235,7 @@ class StaffReportRow(StaffPerson):
     payment: str
     approved_at: datetime | None
     approvals: list[ApprovalRow]
+    comment: str = ""  # census property not handed back, to deduct from the pay
 
 
 class StaffReport(BaseModel):

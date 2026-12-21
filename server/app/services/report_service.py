@@ -12,6 +12,7 @@ from openpyxl import Workbook
 from openpyxl.drawing.image import Image as SheetImage
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.properties import PageSetupProperties
 from reportlab.graphics.barcode.qr import QrCodeWidget
 from reportlab.graphics.shapes import Drawing
 from reportlab.lib import colors
@@ -265,6 +266,13 @@ def to_xlsx(report: Report) -> bytes:
             width = max([len(str(h))] + [len(str(r[i - 1])) for r in sheet.rows[:200] if i - 1 < len(r)])
             ws.column_dimensions[get_column_letter(i)].width = min(max(10, width + 2), 60)
         ws.freeze_panes = "A5"
+        if sheet.landscape:  # made to be printed: one page wide, the headings on every page
+            ws.page_setup.orientation = "landscape"
+            ws.page_setup.paperSize = ws.PAPERSIZE_A4
+            ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+            ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+            ws.print_title_rows = "4:4"
+            ws.print_options.gridLines = True
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

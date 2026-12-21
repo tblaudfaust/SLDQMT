@@ -299,3 +299,27 @@ def test_tablet_pack(client, admin, chain, users):  # noqa: F811
     assert post(client, chain["lead"], cid, "return", reason="Tablet", staff=[one["key"]]).status_code == 200
     moved = next(p for p in client.get(f"/api/v1/exit-checkouts/{cid}", headers=chain["lead"]).json()["staff"] if p["name"] == "First Primary")["returned_to"]
     assert [x["post"] for x in client.get(f"/api/v1/exit-checkouts/{moved}", headers=chain["zonal"]).json()["pack"]] == [f"{EA1}01"]
+
+
+def test_master_payment_list(client, admin, chain, users):  # noqa: F811
+    """The list to print: the qualified staff of the district, numbered, with what each did not hand back."""
+    team = frame(client, admin, users)
+    send(client, admin, register(row(f"{EA1}01", "PHC2026-000002", "First Primary"), row(f"{EA1}02", "PHC2026-000003", "First Support")))
+    full = [{"n": i, "answer": "YES", "remarks": ""} for i in range(1, 13)]
+    pack = [{"post": SA, "role": "SUPERVISOR", "serial": "R9-001", "returned": True}, {"post": f"{EA1}01", "role": "ENUMERATOR", "serial": "R9-002", "returned": False}, {"post": f"{EA1}02", "role": "ENUMERATOR", "serial": "R9-003", "returned": True}]
+    items = [{"item": "TABLET", "returned": True}, {"item": "POWER_SIM", "returned": False, "condition": "lost"}, {"item": "PARADATA", "returned": False}]
+    body = checkout_body(team_id=team, role="SUPERVISOR", staff_name="Test Supervisor", login_id="PHC2026-000001", checklist=[], ea_checklists=[{"code": EA1, "checklist": full}], pack=pack, items=items)
+    cid = client.post("/api/v1/exit-checkouts", json=body, headers=chain["zonal"]).json()["id"]
+    for who, step in (("zonal", "submit"), ("lead", "confirm"), ("deputy", "confirm"), ("region", "confirm")):
+        assert post(client, chain[who], cid, step).status_code == 200
+    rows = {x["name"]: x["comment"] for x in client.get(URL, headers=chain["ds"]).json()["rows"]}
+    assert rows == {"Test Supervisor": "Not returned: Power bank, charger and SIM card (lost)", "First Primary": "Not returned: Tablet (serial R9-002)", "First Support": ""}
+    r = client.get("/api/v1/exit-checkouts/master-list/export", params={"format": "xlsx"}, headers=chain["ds"])
+    assert r.status_code == 200, r.text
+    ws = load_workbook(io.BytesIO(r.content)).worksheets[0]
+    table = [list(x) for x in ws.iter_rows(min_row=4, values_only=True)]
+    assert table[0][:2] == ["No.", "Full name"] and table[0][-1] == "Signature"
+    assert [(x[0], x[1], x[7]) for x in table[1:4]] == [(1, "Test Supervisor", "Not returned: Power bank, charger and SIM card (lost)"), (2, "First Primary", "Not returned: Tablet (serial R9-002)"), (3, "First Support", None)]
+    assert table[4][1] == "Total: 3 staff" and table[4][7] == "2 with items not returned"
+    assert client.get("/api/v1/exit-checkouts/master-list/export", params={"format": "pdf"}, headers=chain["ds"]).status_code == 200
+    assert client.get("/api/v1/exit-checkouts/master-list/export", headers=chain["other_ds"]).status_code == 200  # their own district: empty

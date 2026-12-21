@@ -543,7 +543,7 @@ def staff_report(db: Session, user: User, district_id: int | None = None, region
     needle = (search or "").strip().lower()
     rows, seen, officer = [], set(), None
     # a supervisor has no EA of their own: their post number without the final 00 stands in the EA code column
-    posts = {t: (code or "")[:10] for t, code in db.execute(select(Supervisor.team_id, Supervisor.external_id).where(
+    posts = {t: code or "" for t, code in db.execute(select(Supervisor.team_id, Supervisor.external_id).where(
         Supervisor.team_id.in_({r.team_id for r, _ in found if r.team_id}), Supervisor.active.is_(True)).order_by(Supervisor.id.desc()))}
     for r, state in found:
         signed = [a for a in _loads(r.approvals, ApprovalRow) if a.signed_by]
@@ -555,7 +555,7 @@ def staff_report(db: Session, user: User, district_id: int | None = None, region
                 continue
             mine = exit_staff.person_payment(r, exit_staff.key(p) in no)
             if p["role"] == "SUPERVISOR" and not p.get("ea_code"):
-                p = {**p, "ea_code": posts.get(r.team_id) or None}
+                p = {**p, "ea_code": posts.get(r.team_id, "")[:10] or None}
             if state != exit_staff.IN_CERTIFICATION and p["login_id"]:
                 if p["login_id"] in seen:
                     continue
@@ -567,7 +567,7 @@ def staff_report(db: Session, user: User, district_id: int | None = None, region
             if needle and needle not in " ".join(str(x or "") for x in (p["name"], p["login_id"], p["phone"], p["ea_code"], t.code if t else "", t.name if t else "")).lower():
                 continue
             rows.append(StaffReportRow.model_construct(
-                **{**p, "role": StaffRole(p["role"])}, checkout_id=r.id, sa_code=t.code if t else None, sa_name=t.name if t else None, district=d.name if d else "",
+                **{**p, "role": StaffRole(p["role"])}, checkout_id=r.id, sa_code=t.code if t else None, sa_name=t.name if t else None, district=d.name if d else "", comment=_not_returned(r, p, posts.get(r.team_id)),
                 region=regions[d.region_id].name if d and d.region_id in regions else "", payment=mine, approved_at=r.approved_at, approvals=signed,
             ))
     _with_posts(db, list({id(a): a for x in rows for a in x.approvals}.values()))
@@ -577,6 +577,28 @@ def staff_report(db: Session, user: User, district_id: int | None = None, region
     rows.sort(key=lambda x: (x.region, x.district, x.sa_code or "", x.role != StaffRole.SUPERVISOR, x.ea_code or "", x.name))
     supervisors = sum(1 for x in rows if x.role == StaffRole.SUPERVISOR)
     return StaffReport.model_construct(rows=rows[offset:offset + limit] if limit else rows, total=len(rows), supervisors=supervisors, enumerators=len(rows) - supervisors, counts=counts, officer=officer)
+
+
+PROPERTY = {"TABLET": "Tablet and its accessories", "POWER_SIM": "Power bank, charger and SIM card"}
+
+
+def _not_returned(r: ExitCheckout, p: dict, supervisor_post: str | None) -> str:
+    """The census property this person did not hand back, for the payment team to deduct: their tablet in the pack
+    table, and for the person the check-out is in the name of, the items answered No."""
+    pack = _loads(r.pack, PackRow)
+    post = p.get("post") or (supervisor_post if p["role"] == "SUPERVISOR" else None)
+    row = next((x for x in pack if x.post == post), None) if post else None
+    if row is None:  # recorded before posts were kept: the only tablet of that role (and EA)
+        same = [x for x in pack if x.role.value == p["role"] and (p["role"] == "SUPERVISOR" or x.post[:10] == (p.get("ea_code") or "-"))]
+        row = same[0] if len(same) == 1 else None
+    out = {}
+    if row is not None and not row.returned:
+        out["TABLET"] = f"Tablet (serial {row.serial.strip()})" if row.serial.strip() else "Tablet"
+    if p["role"] == r.role.value:
+        for x in _loads(r.items, ItemRow):
+            if x.item in PROPERTY and x.returned is False:
+                out[x.item] = PROPERTY[x.item] + (f" ({x.condition.strip()})" if x.condition.strip() else "")
+    return "Not returned: " + "; ".join(out.values()) if out else ""
 
 
 PDF_MAX_STAFF = 3000
@@ -606,6 +628,33 @@ def export_staff_report(db: Session, user: User, fmt: str, query: str, **filters
              *[v for k, _ in APPROVALS for a in (sign(x, k),) for v in ((a.name, a.designation, a.signed_on.isoformat() if a.signed_on else "") if a else ("", "", ""))]] for x in rep.rows
         ])
     return report_service.Report(kind="exit_staff", title=title, sheets=[sheet], generated_at=_now(), filters=f"{note} · {rep.total} staff", url=site_url(f"/dqm/exit/payment{query}"))
+
+
+MASTER_HEAD = ["No.", "Full name", "Role", "PHC code", "Phone number", "SA / EA code", "Status", "Comment (items not returned, to deduct)", "Signature"]
+
+
+def export_master_list(db: Session, user: User, fmt: str, district_id: int | None = None, region_id: int | None = None) -> report_service.Report:
+    """The list the payment team prints: the staff qualified for payment, one table per district, numbered, with what
+    each person did not hand back and room to sign."""
+    rep = staff_report(db, user, district_id, region_id, payment=exit_staff.QUALIFIED, limit=None)
+    if fmt == "pdf" and rep.total > PDF_MAX_STAFF:
+        raise HTTPException(400, f"{rep.total} staff are too many for one PDF: choose a district, or use Excel")
+    by_district: dict[str, list] = {}
+    for x in rep.rows:  # already in order: district, SA, supervisor first, EA
+        by_district.setdefault(x.district or "No district", []).append(x)
+    sheets = []
+    for name, people in by_district.items():
+        rows = [[i, x.name, x.role.value.title(), x.login_id, x.phone, x.ea_code or x.sa_code, exit_staff.PAYMENT_NAMES[x.payment], x.comment, ""] for i, x in enumerate(people, start=1)]
+        lead, owing = sum(1 for x in people if x.role == StaffRole.SUPERVISOR), sum(1 for x in people if x.comment)
+        rows.append(["", f"Total: {len(people)} staff", f"{lead} supervisors, {len(people) - lead} enumerators", "", "", "", "", f"{owing} with items not returned", ""])
+        sheets.append(report_service.Sheet(name, MASTER_HEAD, rows, landscape=True, widths=[4, 22, 10, 16, 12, 12, 19, 30, 15]))
+    if not sheets:
+        sheets.append(report_service.Sheet("Master payment list", MASTER_HEAD, [], landscape=True, widths=[4, 22, 10, 16, 12, 12, 19, 30, 15]))
+    districts, regions, _ = _geo(db)
+    d, g = districts.get(district_id), regions.get(region_id)
+    title = " - ".join(x for x in ("Master payment list", d.name if d else g.name if g else None) if x)
+    owing = sum(1 for x in rep.rows if x.comment)
+    return report_service.Report(kind="exit_master", title=title, sheets=sheets, generated_at=_now(), filters=f"qualified for payment · {rep.total} staff · {owing} with items not returned")
 
 
 def site_url(path: str) -> str:

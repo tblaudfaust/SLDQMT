@@ -498,6 +498,7 @@ export type PaymentState = "QUALIFIED" | "ON_HOLD" | "IN_CERTIFICATION";
 export interface StaffPerson { role: StaffRole; name: string; login_id: string | null; phone: string | null; ea_code: string | null }
 export interface CertifiedPerson extends StaffPerson { key: string; has_no: boolean; returned_to: number | null; payment: PaymentState | null }
 export interface StaffReportRow extends StaffPerson {
+  comment?: string;
   checkout_id: number; sa_code: string | null; sa_name: string | null; district: string; region: string;
   payment: PaymentState; approved_at: string | null; approvals: ApprovalRow[];
 }

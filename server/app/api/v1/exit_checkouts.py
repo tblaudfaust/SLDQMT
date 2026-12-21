@@ -87,6 +87,15 @@ def staff_report_export(
     return _file(out, format)
 
 
+@router.get("/master-list/export")
+def master_list_export(request: Request, district_id: int | None = None, region_id: int | None = None, format: str = Query(default="pdf", pattern="^(xlsx|pdf)$"),
+                       db: Session = Depends(get_db), user: User = Depends(view)):
+    out = svc.export_master_list(db, user, format, district_id, region_id)
+    audit(db, user, "exit_master.export", "exit_checkout", None, {"district_id": district_id, "region_id": region_id, "format": format, "staff": sum(max(len(s.rows) - 1, 0) for s in out.sheets)}, request)
+    db.commit()
+    return _file(out, format)
+
+
 @router.get("/officer-report", response_model=exit_officer_report.OfficerReport)
 def officer_report(kind: str = Query(default="monitor", pattern="^(monitor|zonal)$"), district_id: int | None = None, region_id: int | None = None, search: str | None = None,
                    db: Session = Depends(get_db), user: User = Depends(view)):
