@@ -9,7 +9,7 @@ from app.db.session import get_db
 from app.models import CheckoutStatus, ClearanceDecision, StaffRole, User
 from app.schemas.exit_checkout import APPROVALS, CHECKLIST, DECISIONS, ITEMS, OLD_APPROVALS, RECIPIENTS, CheckoutIn, CheckoutListRow, CheckoutOut, ClearanceIn, DeleteIn, ExitSummary, ReturnIn, SignIn, StaffReport, TeamEa, TeamStaff
 from app.services import exit_checkout_service as svc
-from app.services import report_service
+from app.services import exit_officer_report, report_service
 
 router = APIRouter(prefix="/exit-checkouts", tags=["exit-checkouts"])
 
@@ -83,6 +83,21 @@ def staff_report_export(
     query = urlencode({"officer" if k == "officer_id" else k: v for k, v in link.items() if v is not None})
     out = svc.export_staff_report(db, user, format, f"?{query}" if query else "", district_id=district_id, region_id=region_id, officer_id=officer_id, payment=None if payment == "ALL" else payment, search=search)
     audit(db, user, "exit_staff.export", "exit_checkout", None, {**link, "format": format, "staff": len(out.sheets[0].rows)}, request)
+    db.commit()
+    return _file(out, format)
+
+
+@router.get("/officer-report", response_model=exit_officer_report.OfficerReport)
+def officer_report(kind: str = Query(default="monitor", pattern="^(monitor|zonal)$"), district_id: int | None = None, region_id: int | None = None, search: str | None = None,
+                   db: Session = Depends(get_db), user: User = Depends(view)):
+    return exit_officer_report.build(db, user, kind, district_id=district_id, region_id=region_id, search=search)
+
+
+@router.get("/officer-report/export")
+def officer_report_export(request: Request, kind: str = Query(default="monitor", pattern="^(monitor|zonal)$"), district_id: int | None = None, region_id: int | None = None, search: str | None = None,
+                          format: str = Query(default="xlsx", pattern="^(xlsx|pdf)$"), db: Session = Depends(get_db), user: User = Depends(view)):
+    out = exit_officer_report.export(db, user, kind, district_id=district_id, region_id=region_id, search=search)
+    audit(db, user, "exit_officers.export", "exit_checkout", None, {"kind": kind, "district_id": district_id, "region_id": region_id, "format": format, "officers": len(out.sheets[1].rows)}, request)
     db.commit()
     return _file(out, format)
 

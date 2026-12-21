@@ -866,3 +866,9 @@ export interface MeKpiSummary {
   by_phase: MeKpiGroup[]; by_district: MeKpiGroup[]; by_week: MeKpiGroup[]; by_officer: MeKpiGroup[]; channels: MeKpiCount[]; blockers: MeKpiCount[]; error_types: MeKpiCount[]; risks: MeKpiCount[]; overall_counts: MeKpiCount[];
   attention: MeKpiAttention[]; latest: MeKpiReport[];
 }
+
+export interface OfficerCounts { sas: number; completed: number; on_hold: number; in_certification: number; not_submitted: number; pending: number; percent: number }
+export interface OfficerRow extends OfficerCounts { name: string; phone: string | null; designation: string | null; region: string; district: string; district_id: number; chiefdoms: string; status: "QUALIFIED" | "IN_PROGRESS" | "NOT_STARTED"; assigned: boolean }
+export interface OfficerDistrictRow extends OfficerCounts { region: string; district: string; district_id: number; officers: number; qualified: number; in_progress: number; not_started: number }
+export interface OfficerSaRow { region: string; district: string; chiefdom: string; sa_code: string; sa_name: string; supervisor: string; officer: string; phone: string | null; state: string; approved_at: string | null; checkout_id: number | null }
+export interface OfficerReport { kind: string; title: string; total: OfficerCounts; officers: number; qualified: number; districts: OfficerDistrictRow[]; rows: OfficerRow[]; sas: OfficerSaRow[] }

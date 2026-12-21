@@ -22,6 +22,7 @@ import DqmReportsPage from "./pages/dqm/DqmReportsPage";
 import DqmSummaryPage from "./pages/dqm/DqmSummaryPage";
 import ExitCheckoutFormPage from "./pages/exit/ExitCheckoutFormPage";
 import ExitCheckoutsPage from "./pages/exit/ExitCheckoutsPage";
+import ExitOfficerReportPage from "./pages/exit/ExitOfficerReportPage";
 import ExitPaymentPage from "./pages/exit/ExitPaymentPage";
 import ExitSummaryPage from "./pages/exit/ExitSummaryPage";
 import MeEvaluationsPage from "./pages/me/MeEvaluationsPage";
@@ -156,6 +157,7 @@ export default function App() {
                 <Route path="dqm/analytics/:level" element={<DqmAnalyticsPage />} />
                 <Route path="dqm/exit" element={<ExitCheckoutsPage />} />
                 <Route path="dqm/exit/payment" element={<ExitPaymentPage />} />
+                <Route path="dqm/exit/officers" element={<ExitOfficerReportPage />} />
                 <Route path="dqm/exit/summary/:level" element={<ExitSummaryPage />} />
                 <Route path="dqm/exit/:id" element={<ExitCheckoutFormPage />} />
                 <Route element={<RequirePerm code="mefm.view" />}><Route path="mefm" element={<MefmHomePage />} /></Route>

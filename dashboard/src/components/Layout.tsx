@@ -57,6 +57,7 @@ export default function Layout() {
               <NavLink to="/dqm/exit" end className={link}><ClipboardCheck size={16} /> Check-outs</NavLink>
               <NavLink to={isNational ? "/dqm/exit/summary/national" : isRegionalUp ? "/dqm/exit/summary/region" : "/dqm/exit/summary/district"} className={link}><BarChart3 size={16} /> Exit summary</NavLink>
               <NavLink to="/dqm/exit/payment" className={link}><BadgeCheck size={16} /> Payment report</NavLink>
+              <NavLink to="/dqm/exit/officers" className={link}><BadgeCheck size={16} /> Field Monitors and Zonal DQM</NavLink>
             </>
           )}
           {can("incidents.view") && (
