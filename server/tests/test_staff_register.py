@@ -80,3 +80,27 @@ def test_staff_lists_follow_the_area(client, admin, users):  # noqa: F811
     for kind in ("supervisors", "enumerators", "eas"):
         assert any(x["team_id"] == team for x in client.get(f"/api/v1/admin/reference/{kind}", headers=users["wau"]).json())
         assert not any(x["team_id"] == team for x in client.get(f"/api/v1/admin/reference/{kind}", headers=users["war"]).json())
+
+
+def test_all_staff_file_with_field_monitor(client, admin, users):  # noqa: F811
+    """The all-staff workbook: headings on row 3, 'Enumerator' and 'Supervisor' for the names, no supervisor PHC code,
+    and the Field Monitor of the team with a phone."""
+    team = frame(client, admin, users)
+    send(client, admin, register(row(f"{EA1}01", "PHC2026-000002", "First Primary")))  # the supervisor's PHC code is stored
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Supervisors and their enumerators"])
+    ws.append(["Staff from the live staff register"])
+    ws.append(["Region", "District", "Chiefdom", "Locality", "SA code", "EA code", "EA name", "Enumerator type", "Post", "Enumerator PHC code", "Enumerator", "Enumerator phone", "Supervisor", "Supervisor phone", "Field Monitor", "FM phone", "Has data"])
+    ws.append(["Western", "Western Urban", "West", "Here", SA, EA1, "An EA", "Primary", f"{EA1}01", "PHC2026-000002", "Renamed Primary", "030000002", "Renamed Supervisor", "030000001", "Test Monitor", "030000009", "Yes"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    out = send(client, admin, buf.getvalue())
+    assert out["rows"] == 1 and out["updated"] == 3, out
+    t = next(t for t in client.get("/api/v1/admin/reference/teams", headers=admin).json() if t["id"] == team)
+    assert (t["field_monitor"], t["field_monitor_phone"]) == ("Test Monitor", "030000009")
+    staff = client.get(f"/api/v1/exit-checkouts/teams/{team}/staff", headers=admin).json()
+    assert [(p["name"], p["login_id"]) for p in staff][:2] == [("Renamed Supervisor", "PHC2026-000001"), ("Renamed Primary", "PHC2026-000002")]  # the PHC code is kept
+    send(client, admin, register(row(f"{EA1}01", "PHC2026-000002", "First Primary")))  # a file without the monitor columns leaves the monitor
+    t = next(t for t in client.get("/api/v1/admin/reference/teams", headers=admin).json() if t["id"] == team)
+    assert t["field_monitor"] == "Test Monitor"

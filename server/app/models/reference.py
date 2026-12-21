@@ -41,6 +41,8 @@ class Team(TimestampMixin, Base):
     # e.g. FM-11-001 and DQM-11-001. Accounts link to their SAs through User.staff_code.
     monitor_code: Mapped[str | None] = mapped_column(String(32), index=True)
     dqm_code: Mapped[str | None] = mapped_column(String(32), index=True)
+    field_monitor: Mapped[str | None] = mapped_column(String(160))  # from the staff register: who monitors this team
+    field_monitor_phone: Mapped[str | None] = mapped_column(String(32))
     active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     district: Mapped[District] = relationship(back_populates="teams")

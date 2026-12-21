@@ -201,6 +201,8 @@ export interface Team extends Named {
   ea_count?: number | null;
   monitor_code?: string | null;
   dqm_code?: string | null;
+  field_monitor?: string | null;
+  field_monitor_phone?: string | null;
   active: boolean;
 }
 

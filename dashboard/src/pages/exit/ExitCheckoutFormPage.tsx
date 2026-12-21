@@ -198,6 +198,9 @@ export default function ExitCheckoutFormPage() {
             const person = people.find((p) => p.name === e.target.value);
             upd({ staff_name: e.target.value, ...(person ? { login_id: person.login_id ?? "" } : {}) });
           }} /><datalist id="team-staff">{people.map((p, i) => <option key={i} value={p.name}>{[p.ea_code, p.login_id].filter(Boolean).join(" · ")}</option>)}</datalist></Field>
+          {packTeam?.field_monitor && (
+            <Field label="Field monitor"><div className="input bg-slate-50">{[packTeam.field_monitor, packTeam.field_monitor_phone].filter(Boolean).join(" · ")}</div></Field>
+          )}
           {form.team_id && <OpenIncidentsWarning teamId={form.team_id} />}
           {byEa ? (
             <div className="col-span-2 md:col-span-4">

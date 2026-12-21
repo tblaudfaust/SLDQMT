@@ -33,6 +33,8 @@ class TeamOut(ORMModel):
     ea_count: int | None = None
     monitor_code: str | None = None
     dqm_code: str | None = None
+    field_monitor: str | None = None
+    field_monitor_phone: str | None = None
     active: bool
 
 

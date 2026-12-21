@@ -402,10 +402,13 @@ def _float(v) -> float | None:
 # ---- The live staff register (names, phones and login IDs of supervisors and enumerators) ----
 # Headings are not on the first row, and its SA code carries a 4-digit supervisor suffix, so it must never go
 # through the frame import above: people are matched on their post number (external_id) and no geography is touched.
+# Each column with the headings it goes by; the ones in REGISTER_OPTIONAL may be absent from the file.
 REGISTER_COLUMNS = {
-    "sa": "SA code", "ea": "EA code", "post": "Post", "login": "Enumerator PHC code", "name": "Enumerator name", "phone": "Enumerator phone",
-    "sup_name": "Supervisor name", "sup_phone": "Supervisor phone", "sup_login": "Supervisor PHC code",
+    "sa": ("SA code",), "ea": ("EA code",), "post": ("Post",), "login": ("Enumerator PHC code",), "name": ("Enumerator name", "Enumerator"), "phone": ("Enumerator phone",),
+    "sup_name": ("Supervisor name", "Supervisor"), "sup_phone": ("Supervisor phone",), "sup_login": ("Supervisor PHC code",),
+    "fm_name": ("Field Monitor", "Field Monitor name"), "fm_phone": ("FM phone", "Field Monitor phone"),
 }
+REGISTER_OPTIONAL = {"sup_login", "fm_name", "fm_phone"}
 
 
 def read_staff_register(filename: str, source: bytes | str | Path) -> list[dict[str, str]] | None:
@@ -417,12 +420,11 @@ def read_staff_register(filename: str, source: bytes | str | Path) -> list[dict[
         if "SUPERVISORY_AREA" in wb.sheetnames:
             return None
         rows = wb.worksheets[0].iter_rows(values_only=True)  # the first sheet is national; the others repeat it by district
-        wanted = {k: _norm(v) for k, v in REGISTER_COLUMNS.items()}
         for _, headers in zip(range(10), rows):
             at = {_norm(h): n for n, h in enumerate(headers) if h}
-            if all(h in at for h in wanted.values()):
-                cols = {k: at[h] for k, h in wanted.items()}
-                out = [{k: str(r[n]).strip() if n < len(r) and r[n] is not None else "" for k, n in cols.items()} for r in rows]
+            cols = {k: next((at[_norm(h)] for h in names if _norm(h) in at), None) for k, names in REGISTER_COLUMNS.items()}
+            if all(n is not None for k, n in cols.items() if k not in REGISTER_OPTIONAL):
+                out = [{k: str(r[n]).strip() if n is not None and n < len(r) and r[n] is not None else "" for k, n in cols.items()} for r in rows]
                 return [r for r in out if r["post"] or r["sa"]]
         return None
     finally:
@@ -432,6 +434,7 @@ def read_staff_register(filename: str, source: bytes | str | Path) -> list[dict[
 def import_staff_register(db: Session, rows: list[dict[str, str]], dry_run: bool = False) -> ImportResult:
     supervisors = {s.external_id: s for s in db.execute(select(Supervisor).where(Supervisor.external_id.is_not(None))).scalars()}
     enumerators = {e.external_id: e for e in db.execute(select(Enumerator).where(Enumerator.external_id.is_not(None))).scalars()}
+    teams = {t.id: t for t in db.execute(select(Team)).scalars()}
     team_of_ea = dict(db.execute(select(EnumerationArea.pop_ea_code, EnumerationArea.team_id).where(EnumerationArea.pop_ea_code.is_not(None), EnumerationArea.active.is_(True))).all())
     updated = created = 0
     unknown_sas: set[str] = set()
@@ -453,6 +456,12 @@ def import_staff_register(db: Session, rows: list[dict[str, str]], dry_run: bool
         if r["sa"] and r["sa"] not in seen_sas:
             seen_sas.add(r["sa"])
             sup = supervisors.get(r["sa"])
+            team = teams.get(sup.team_id) if sup is not None else None
+            if team is not None and r["fm_name"] and not r["fm_name"].startswith("("):  # a blank never wipes what is stored
+                monitor = ((clean_name(r["fm_name"]) or "")[:160], r["fm_phone"][:32] or team.field_monitor_phone)
+                if (team.field_monitor, team.field_monitor_phone) != monitor:
+                    team.field_monitor, team.field_monitor_phone = monitor
+                    updated += 1
             if sup is None:
                 unknown_sas.add(r["sa"])
             elif not r["sup_name"] or r["sup_name"].startswith("("):  # "(no supervisor on register)"
