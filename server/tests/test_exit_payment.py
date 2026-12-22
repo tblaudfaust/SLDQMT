@@ -323,3 +323,23 @@ def test_master_payment_list(client, admin, chain, users):  # noqa: F811
     assert table[4][1] == "Total: 3 staff" and table[4][7] == "2 with items not returned"
     assert client.get("/api/v1/exit-checkouts/master-list/export", params={"format": "pdf"}, headers=chain["ds"]).status_code == 200
     assert client.get("/api/v1/exit-checkouts/master-list/export", headers=chain["other_ds"]).status_code == 200  # their own district: empty
+
+
+def test_summary_counts_staff_and_complete_teams(client, admin, chain, users):  # noqa: F811
+    team = frame(client, admin, users)
+    send(client, admin, register(row(f"{EA1}01", "PHC2026-000002", "First Primary"), row(f"{EA1}02", "PHC2026-000003", "First Support")))
+    full = [{"n": i, "answer": "YES", "remarks": ""} for i in range(1, 13)]
+    pack = [{"post": SA, "role": "SUPERVISOR", "serial": "R9-001", "returned": True}, {"post": f"{EA1}01", "role": "ENUMERATOR", "serial": "R9-002", "returned": False}]
+    body = checkout_body(team_id=team, role="SUPERVISOR", staff_name="Test Supervisor", login_id="PHC2026-000001", checklist=[], ea_checklists=[{"code": EA1, "checklist": full}], pack=pack, items=[{"item": "TABLET", "returned": True}, {"item": "POWER_SIM", "returned": True}])
+    cid = client.post("/api/v1/exit-checkouts", json=body, headers=chain["zonal"]).json()["id"]
+    get = lambda: client.get("/api/v1/exit-checkouts/summary", params={"level": "national"}, headers=chain["national"]).json()["payment_total"]  # noqa: E731
+    assert (get()["staff_in_certification"], get()["teams_in_certification"], get()["teams_complete"]) == (0, 0, 0)
+    post(client, chain["zonal"], cid, "submit")
+    assert (get()["staff_in_certification"], get()["teams_in_certification"], get()["staff_qualified"]) == (3, 1, 0)
+    for who in ("lead", "deputy", "region"):
+        post(client, chain[who], cid, "confirm")
+    t = get()
+    assert (t["staff_qualified"], t["staff_in_certification"], t["staff_owing"], t["teams_complete"], t["teams_in_certification"]) == (3, 0, 1, 1, 0) and t["teams"] >= 1
+    s = client.get("/api/v1/exit-checkouts/summary", params={"level": "national"}, headers=chain["national"]).json()
+    assert sum(x["staff_qualified"] for x in s["payment"]) == 3 and [x["teams_complete"] for x in s["payment"] if x["staff_qualified"]] == [1]
+    assert client.get("/api/v1/exit-checkouts/summary/export", params={"level": "national"}, headers=chain["national"]).status_code == 200

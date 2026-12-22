@@ -86,6 +86,72 @@ export default function ExitSummaryPage() {
             <KpiTile label="Items not returned" value={d.totals.items_missing.reduce((a, b) => a + b, 0)} sub={`${d.totals.checklist_no.reduce((a, b) => a + b, 0)} checklist failures`} tone="red" />
           </div>
 
+          {d.payment_total && (() => {
+            const t = d.payment_total;
+            const shown = d.payment.filter((x) => x.staff_qualified + x.staff_in_certification + x.staff_on_hold + x.teams_complete + x.teams_in_certification > 0);
+            const h = Math.max(160, 34 * Math.max(1, shown.length) + 70);
+            return (
+              <Card title="Payment status and complete teams" className="mb-4">
+                <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+                  <KpiTile label="Staff qualified for payment" value={t.staff_qualified} sub={t.staff_on_hold ? `${t.staff_on_hold} on hold` : undefined} tone="green" onClick={() => nav("/dqm/exit/payment")} />
+                  <KpiTile label="Staff in certification" value={t.staff_in_certification} tone="amber" onClick={() => nav("/dqm/exit/payment?payment=IN_CERTIFICATION")} />
+                  <KpiTile label="Complete teams" value={t.teams_complete} sub={`${pct(t.teams_complete, t.teams)} of ${t.teams.toLocaleString()} teams · ${t.teams_in_certification} in certification`} />
+                  <KpiTile label="Qualified, items not returned" value={t.staff_owing} tone="red" />
+                </div>
+                {shown.length > 0 && (
+                  <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                    <div>
+                      <p className="mb-1 text-sm font-semibold text-slate-700">Field staff by district</p>
+                      <ResponsiveContainer width="100%" height={h}>
+                        <BarChart data={shown} layout="vertical" margin={{ top: 8, right: 24, left: 8, bottom: 0 }}>
+                          <CartesianGrid stroke={C.grid} horizontal={false} />
+                          <XAxis type="number" {...axisProps} allowDecimals={false} />
+                          <YAxis type="category" dataKey="label" width={130} {...axisProps} />
+                          <Tooltip {...tooltipStyle} />
+                          <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
+                          <Bar dataKey="staff_qualified" name="Qualified for payment" stackId="s" fill={C.aqua} {...bar} />
+                          <Bar dataKey="staff_in_certification" name="In certification" stackId="s" fill={C.yellow} {...bar} />
+                          <Bar dataKey="staff_on_hold" name="On hold" stackId="s" fill={C.orange} radius={[0, 4, 4, 0]} {...bar} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                    <div>
+                      <p className="mb-1 text-sm font-semibold text-slate-700">Teams by district</p>
+                      <ResponsiveContainer width="100%" height={h}>
+                        <BarChart data={shown} layout="vertical" margin={{ top: 8, right: 24, left: 8, bottom: 0 }}>
+                          <CartesianGrid stroke={C.grid} horizontal={false} />
+                          <XAxis type="number" {...axisProps} allowDecimals={false} />
+                          <YAxis type="category" dataKey="label" width={130} {...axisProps} />
+                          <Tooltip {...tooltipStyle} />
+                          <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
+                          <Bar dataKey="teams_complete" name="Complete teams" stackId="t" fill={C.blue} {...bar} />
+                          <Bar dataKey="teams_in_certification" name="Teams in certification" stackId="t" fill={C.ramp1} radius={[0, 4, 4, 0]} {...bar} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
+                <div className="mt-4 overflow-x-auto">
+                  <table className="table">
+                    <thead><tr><th>District</th><th>Qualified for payment</th><th>In certification</th><th>On hold</th><th>Items not returned</th><th>Complete teams</th><th>Teams in certification</th><th>Teams in district</th></tr></thead>
+                    <tbody>
+                      {d.payment.map((x) => (
+                        <tr key={x.key} className="cursor-pointer hover:bg-slate-50" onClick={() => nav(`/dqm/exit/payment?district_id=${x.key}&payment=ALL`)}>
+                          <td className="font-medium">{x.label}</td>
+                          <td className="tabular-nums">{x.staff_qualified}</td><td className="tabular-nums">{x.staff_in_certification}</td><td className="tabular-nums">{x.staff_on_hold}</td>
+                          <td className={clsx("tabular-nums", x.staff_owing && "font-semibold text-red-700")}>{x.staff_owing}</td>
+                          <td><Meter value={x.teams_complete} max={x.teams} label={`${x.teams_complete} · ${pct(x.teams_complete, x.teams)}`} tone={C.blue} /></td>
+                          <td className="tabular-nums">{x.teams_in_certification}</td><td className="tabular-nums">{x.teams}</td>
+                        </tr>
+                      ))}
+                      {d.payment.length > 1 && <tr className="bg-slate-100 font-semibold"><td>Total</td><td>{t.staff_qualified}</td><td>{t.staff_in_certification}</td><td>{t.staff_on_hold}</td><td>{t.staff_owing}</td><td>{t.teams_complete} · {pct(t.teams_complete, t.teams)}</td><td>{t.teams_in_certification}</td><td>{t.teams}</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+            );
+          })()}
+
           {multi && (
             <Card title={`${d.unit_label}s at a glance`} className="mb-4">
               <p className="-mt-2 mb-3 text-xs text-slate-500">Click a row to drill down. Decisions are shown as payment · redeployment · conditional · not cleared.</p>

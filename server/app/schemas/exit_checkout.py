@@ -235,6 +235,7 @@ class StaffReportRow(StaffPerson):
     payment: str
     approved_at: datetime | None
     approvals: list[ApprovalRow]
+    district_id: int | None = None
     comment: str = ""  # census property not handed back, to deduct from the pay
 
 
@@ -270,6 +271,19 @@ class ExitSummaryRow(BaseModel):
     overdue_conditions: int  # NOT_CLEARED/CONDITIONAL with deadline passed
 
 
+class PaymentSummaryRow(BaseModel):
+    """Per district: the field staff by payment status, and the teams (SAs) whose check-out is complete."""
+    key: int
+    label: str
+    staff_qualified: int = 0
+    staff_in_certification: int = 0
+    staff_on_hold: int = 0
+    staff_owing: int = 0  # qualified, with census property not handed back
+    teams: int = 0  # SAs of the district
+    teams_complete: int = 0  # the supervisor's check-out carries all four signatures and nothing holds it
+    teams_in_certification: int = 0
+
+
 class ExitSummary(BaseModel):
     level: str
     unit_label: str
@@ -280,3 +294,5 @@ class ExitSummary(BaseModel):
     checklist_labels: list[str]
     item_labels: list[str]
     expected_staff: int | None  # supervisors + enumerators in the reference roster
+    payment: list[PaymentSummaryRow] = []  # one line per district
+    payment_total: PaymentSummaryRow | None = None

@@ -27,6 +27,7 @@ from app.schemas.exit_checkout import (
     EaChecklist,
     ExitSummary,
     ExitSummaryRow,
+    PaymentSummaryRow,
     ItemRow,
     PackRow,
     StaffReport,
@@ -567,7 +568,7 @@ def staff_report(db: Session, user: User, district_id: int | None = None, region
             if needle and needle not in " ".join(str(x or "") for x in (p["name"], p["login_id"], p["phone"], p["ea_code"], t.code if t else "", t.name if t else "")).lower():
                 continue
             rows.append(StaffReportRow.model_construct(
-                **{**p, "role": StaffRole(p["role"])}, checkout_id=r.id, sa_code=t.code if t else None, sa_name=t.name if t else None, district=d.name if d else "", comment=_not_returned(r, p, posts.get(r.team_id)),
+                **{**p, "role": StaffRole(p["role"])}, checkout_id=r.id, sa_code=t.code if t else None, sa_name=t.name if t else None, district=d.name if d else "", district_id=r.district_id, comment=_not_returned(r, p, posts.get(r.team_id)),
                 region=regions[d.region_id].name if d and d.region_id in regions else "", payment=mine, approved_at=r.approved_at, approvals=signed,
             ))
     _with_posts(db, list({id(a): a for x in rows for a in x.approvals}.values()))
@@ -588,7 +589,7 @@ def _not_returned(r: ExitCheckout, p: dict, supervisor_post: str | None) -> str:
     pack = _loads(r.pack, PackRow)
     post = p.get("post") or (supervisor_post if p["role"] == "SUPERVISOR" else None)
     row = next((x for x in pack if x.post == post), None) if post else None
-    if row is None:  # recorded before posts were kept: the only tablet of that role (and EA)
+    if not post:  # recorded before posts were kept: the only tablet of that role (and EA)
         same = [x for x in pack if x.role.value == p["role"] and (p["role"] == "SUPERVISOR" or x.post[:10] == (p.get("ea_code") or "-"))]
         row = same[0] if len(same) == 1 else None
     out = {}
@@ -698,6 +699,9 @@ def _sum_rows(rows: list[ExitSummaryRow], label: str = "Total") -> ExitSummaryRo
     return t
 
 
+PAY_FIELDS = ("staff_qualified", "staff_in_certification", "staff_on_hold", "staff_owing", "teams", "teams_complete", "teams_in_certification")
+
+
 def summary(db: Session, user: User, level: str, district_id: int | None, region_id: int | None) -> ExitSummary:
     districts, regions, _ = _geo(db)
     scope = district_ids_for(db, user)
@@ -738,6 +742,9 @@ def summary(db: Session, user: User, level: str, district_id: int | None, region
     ids = [d.id for d in in_scope]
     rows = {k: _zero(k, v) for k, v in sorted(units.items(), key=lambda kv: kv[1])}
     per_district = {d.id: _zero(d.id, d.name) for d in sorted(in_scope, key=lambda x: x.name)}
+    pay = {d.id: PaymentSummaryRow(key=d.id, label=d.name) for d in sorted(in_scope, key=lambda x: x.name)}
+    done: dict[int, set[int]] = {}
+    signing: dict[int, set[int]] = {}
     cq = select(ExitCheckout).where(ExitCheckout.district_id.in_(ids), ExitCheckout.deleted_at.is_(None))
     visible = _visible(db, user)
     if visible is not None:
@@ -750,11 +757,29 @@ def summary(db: Session, user: User, level: str, district_id: int | None, region
         if key in rows:
             _add(rows[key], r, today)
         _add(per_district[r.district_id], r, today)
+        if r.team_id and r.role == StaffRole.SUPERVISOR and r.split_from is None:
+            state = exit_staff.payment(r)
+            if state == exit_staff.QUALIFIED:
+                done.setdefault(r.district_id, set()).add(r.team_id)
+            elif state == exit_staff.IN_CERTIFICATION:
+                signing.setdefault(r.district_id, set()).add(r.team_id)
     expected = None
     if ids:
-        team_ids = [t.id for t in db.execute(select(Team).where(Team.district_id.in_(ids))).scalars()]
+        team_district = {t.id: t.district_id for t in db.execute(select(Team).where(Team.district_id.in_(ids))).scalars()}
         if chiefdom_codes_for(user) is not None:
-            team_ids = sorted(set(team_ids) & set(assigned_team_ids_for(db, user) or []))
+            team_district = {t: team_district[t] for t in set(team_district) & set(assigned_team_ids_for(db, user) or [])}
+        team_ids = sorted(team_district)
+        for t, dist in team_district.items():
+            pay[dist].teams += 1
+            if t in done.get(dist, ()):
+                pay[dist].teams_complete += 1
+            elif t in signing.get(dist, ()):
+                pay[dist].teams_in_certification += 1
+        for x in staff_report(db, user, payment=None, limit=None).rows:
+            if x.district_id in pay:
+                line = pay[x.district_id]
+                setattr(line, f"staff_{x.payment.lower()}", getattr(line, f"staff_{x.payment.lower()}") + 1)
+                line.staff_owing += bool(x.comment and x.payment == exit_staff.QUALIFIED)
         if team_ids:
             sup = db.execute(select(func.count()).select_from(Supervisor).where(Supervisor.team_id.in_(team_ids), Supervisor.active.is_(True))).scalar_one()
             enum = db.execute(select(func.count()).select_from(Enumerator).where(Enumerator.team_id.in_(team_ids), Enumerator.active.is_(True))).scalar_one()
@@ -762,6 +787,7 @@ def summary(db: Session, user: User, level: str, district_id: int | None, region
     return ExitSummary(
         level=level, unit_label=unit_label, title=title, rows=list(rows.values()), districts=list(per_district.values()),
         totals=_sum_rows(list(rows.values())), checklist_labels=[t for _, t in CHECKLIST], item_labels=[t for _, t in ITEMS], expected_staff=expected,
+        payment=list(pay.values()), payment_total=PaymentSummaryRow(key=0, label="Total", **{f: sum(getattr(x, f) for x in pay.values()) for f in PAY_FIELDS}),
     )
 
 
@@ -825,4 +851,4 @@ def export_summary(s: ExitSummary) -> report_service.Report:
     def row(x: ExitSummaryRow):
         return [x.label, x.total, x.enumerators, x.supervisors, x.draft, x.submitted, x.national_signed, x.cleared, x.cleared_payment, x.cleared_redeployment, x.conditional, x.not_cleared, x.overdue_conditions] + x.checklist_no + x.items_missing
     title = "Field Exit Protocol - National summary" if s.level == "national" else f"Field Exit Protocol - {s.title} summary"
-    return report_service.Report(kind="exit_summary", title=title, sheets=[report_service.Sheet("Summary", headers, [row(r) for r in s.rows] + [row(s.totals)], landscape=True), report_service.Sheet("Checklist", ["#", "Requirement"], [[i + 1, t] for i, t in enumerate(s.checklist_labels)])], generated_at=_now(), filters=f"level={s.level}")
+    return report_service.Report(kind="exit_summary", title=title, sheets=[report_service.Sheet("Summary", headers, [row(r) for r in s.rows] + [row(s.totals)], landscape=True), report_service.Sheet("Payment by district", ["District", "Staff qualified for payment", "Staff in certification", "Staff on hold", "Qualified with items not returned", "Teams (SAs)", "Complete teams", "Teams in certification"], [[x.label, *[getattr(x, f) for f in PAY_FIELDS]] for x in [*s.payment, *([s.payment_total] if s.payment_total else [])]], landscape=True), report_service.Sheet("Checklist", ["#", "Requirement"], [[i + 1, t] for i, t in enumerate(s.checklist_labels)])], generated_at=_now(), filters=f"level={s.level}")

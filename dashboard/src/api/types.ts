@@ -570,6 +570,20 @@ export interface ExitSummary {
   checklist_labels: string[];
   item_labels: string[];
   expected_staff: number | null;
+  payment: PaymentSummaryRow[];
+  payment_total: PaymentSummaryRow | null;
+}
+
+export interface PaymentSummaryRow {
+  key: number;
+  label: string;
+  staff_qualified: number;
+  staff_in_certification: number;
+  staff_on_hold: number;
+  staff_owing: number;
+  teams: number;
+  teams_complete: number;
+  teams_in_certification: number;
 }
 
 export interface AuditRow {
