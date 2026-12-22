@@ -71,7 +71,7 @@ export default function ExitCheckoutFormPage() {
   const left = c?.staff.filter((p) => !p.returned_to) ?? [];
   const held = left.filter((p) => p.has_no);
   const several = !!c?.can_return && left.length > 1;
-  const back = left.filter((p) => (picked ? picked.includes(p.key) : p.has_no)).map((p) => p.key);
+  const back = left.filter((p) => (picked ? picked.includes(p.key) : !held.length || p.has_no)).map((p) => p.key);  // nobody with a No: the whole team, unless the officer unticks
   const part = several && back.length < left.length;  // the others keep their signatures
   const canSubmit = editable && !!opts?.can_submit;
   const canClear = !!opts?.can_clear && !deleted && c?.status === "NATIONAL_SIGNED";
@@ -344,7 +344,7 @@ export default function ExitCheckoutFormPage() {
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
             <input aria-label="Comment" className="input md:w-96" placeholder={c.can_confirm ? "Comment (required to return)" : "What must be corrected"} value={comment} onChange={(e) => setComment(e.target.value)} />
             {c.can_confirm && <button className="btn-primary" disabled={confirmStep.isPending || held.length > 0 || !packed || noSerial.length > 0} title={held.length ? `"No" in checklist: ${held.map((p) => p.name).join(", ")}` : noSerial.length ? `Serial No. missing: ${noSerial.join(", ")}` : undefined} onClick={() => confirmStep.mutate()}>Confirm and validate</button>}
-            {c.can_return && <button className="btn-outline text-red-700" disabled={!comment.trim() || (several && !back.length) || sendBack.isPending} onClick={() => { if (confirm(part ? `Return for correction: ${left.filter((p) => back.includes(p.key)).map((p) => p.name).join(", ")}?` : "Return this check-out for correction? All signatures are removed and it must be certified again.")) sendBack.mutate(); }}>Return for correction{several ? ` (${back.length})` : ""}</button>}
+            {c.can_return && <button className="btn-outline text-red-700" disabled={!comment.trim() || (several && !back.length) || sendBack.isPending} title={!comment.trim() ? "Type the comment first" : several && !back.length ? "Tick the staff to return" : undefined} onClick={() => { if (confirm(part ? `Return for correction: ${left.filter((p) => back.includes(p.key)).map((p) => p.name).join(", ")}?` : "Return this check-out for correction? All signatures are removed and it must be certified again.")) sendBack.mutate(); }}>Return for correction{several ? ` (${back.length})` : ""}</button>}
           </div>
         )}
         <div className="mt-4 border-t border-slate-100 pt-3 text-sm">
