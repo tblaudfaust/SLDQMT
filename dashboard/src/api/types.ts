@@ -539,6 +539,7 @@ export interface ExitOptions {
   can_submit: boolean;
   can_clear: boolean;
   can_delete: boolean;
+  can_bulk_clear?: boolean;
 }
 
 export interface ExitSummaryRow {

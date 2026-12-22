@@ -343,3 +343,29 @@ def test_summary_counts_staff_and_complete_teams(client, admin, chain, users):  
     s = client.get("/api/v1/exit-checkouts/summary", params={"level": "national"}, headers=chain["national"]).json()
     assert sum(x["staff_qualified"] for x in s["payment"]) == 3 and [x["teams_complete"] for x in s["payment"] if x["staff_qualified"]] == [1]
     assert client.get("/api/v1/exit-checkouts/summary/export", params={"level": "national"}, headers=chain["national"]).status_code == 200
+
+
+def test_national_dqm_clears_a_district_in_bulk(client, admin, chain, users):  # noqa: F811
+    """A sample to read first, then the sample or the whole district; only fully signed check-outs, never one on hold."""
+    team = frame(client, admin, users)
+    send(client, admin, register(row(f"{EA1}01", "PHC2026-000002", "First Primary")))
+    full = [{"n": i, "answer": "YES", "remarks": ""} for i in range(1, 13)]
+    body = checkout_body(team_id=team, role="SUPERVISOR", staff_name="Test Supervisor", login_id="PHC2026-000001", checklist=[], ea_checklists=[{"code": EA1, "checklist": full}])
+    cid = client.post("/api/v1/exit-checkouts", json=body, headers=chain["zonal"]).json()["id"]
+    district = client.get(f"/api/v1/exit-checkouts/{cid}", headers=chain["zonal"]).json()["district_id"]
+    sample = lambda h=chain["national"]: client.get("/api/v1/exit-checkouts/bulk-clear/sample", params={"district_id": district}, headers=h)  # noqa: E731
+    clear = lambda h=chain["national"], **b: client.post("/api/v1/exit-checkouts/bulk-clear", json={"district_id": district, **b}, headers=h)  # noqa: E731
+    assert client.get("/api/v1/exit-checkouts/options", headers=chain["national"]).json()["can_bulk_clear"] is True
+    assert client.get("/api/v1/exit-checkouts/options", headers=chain["region"]).json()["can_bulk_clear"] is False
+    assert sample(chain["region"]).status_code == clear(chain["lead"]).status_code == 403
+    post(client, chain["zonal"], cid, "submit")
+    assert sample().json()["ready"] == 0 and clear().json()["cleared"] == 0  # still in certification: untouched
+    for who in ("lead", "deputy", "region"):
+        post(client, chain[who], cid, "confirm")
+    s = sample().json()
+    assert (s["ready"], s["staff"], [x["id"] for x in s["sample"]]) == (1, 2, [cid])
+    assert clear(ids=[999999]).json() == {"cleared": 0, "ids": [], "skipped": 1, "on_hold": 0}
+    assert clear().json()["ids"] == [cid]
+    r = client.get(f"/api/v1/exit-checkouts/{cid}", headers=chain["national"]).json()
+    assert (r["status"], r["decision"], r["payment"]) == ("CLEARED", "CLEARED_PAYMENT", "QUALIFIED") and "National" in r["decided_name"]
+    assert sample().json()["ready"] == 0 and clear().json()["cleared"] == 0

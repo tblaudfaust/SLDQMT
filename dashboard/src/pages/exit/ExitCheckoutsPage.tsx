@@ -47,6 +47,7 @@ export default function ExitCheckoutsPage() {
           <h1 className="text-2xl font-bold">Field exit protocol</h1>
         </div>
         <div className="flex flex-wrap gap-2">
+          {options.data?.can_bulk_clear && <Link to="/dqm/exit/bulk-clear" className="btn-outline">Bulk clearance</Link>}
           <Link to="/dqm/exit/payment" className="btn-outline">Payment report</Link>
           <Link to={`/dqm/exit/summary/${summaryLevel}`} className="btn-outline">Summary and charts</Link>
           {options.data?.can_create && <Link to="/dqm/exit/new" className="btn-primary">New check-out</Link>}

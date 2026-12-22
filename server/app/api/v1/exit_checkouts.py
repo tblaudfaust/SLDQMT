@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import audit, diff, get_current_user, has_perm, snapshot
 from app.db.session import get_db
 from app.models import CheckoutStatus, ClearanceDecision, StaffRole, User
-from app.schemas.exit_checkout import APPROVALS, CHECKLIST, DECISIONS, ITEMS, OLD_APPROVALS, RECIPIENTS, CheckoutIn, CheckoutListRow, CheckoutOut, ClearanceIn, DeleteIn, ExitSummary, ReturnIn, SignIn, StaffReport, TeamEa, TeamStaff
+from app.schemas.exit_checkout import APPROVALS, CHECKLIST, DECISIONS, ITEMS, OLD_APPROVALS, RECIPIENTS, BulkClearIn, CheckoutIn, CheckoutListRow, CheckoutOut, ClearanceIn, DeleteIn, ExitSummary, ReturnIn, SignIn, StaffReport, TeamEa, TeamStaff
 from app.services import exit_checkout_service as svc
 from app.services import exit_officer_report, report_service
 
@@ -49,6 +49,7 @@ def options(request: Request, user: User = Depends(view)):
         "can_submit": "exit_checkouts.submit" in p and svc.step_of(user) == "ZONAL_DQM",
         "can_clear": "exit_checkouts.clear" in p,
         "can_delete": "exit_checkouts.delete" in p,
+        "can_bulk_clear": svc.may_bulk_clear(user, p),
     }
 
 
@@ -94,6 +95,19 @@ def master_list_export(request: Request, district_id: int | None = None, region_
     audit(db, user, "exit_master.export", "exit_checkout", None, {"district_id": district_id, "region_id": region_id, "format": format, "staff": sum(max(len(s.rows) - 1, 0) for s in out.sheets)}, request)
     db.commit()
     return _file(out, format)
+
+
+@router.get("/bulk-clear/sample")
+def bulk_clear_sample(request: Request, district_id: int, percent: int = Query(default=10, ge=1, le=100), db: Session = Depends(get_db), user: User = Depends(view)):
+    return svc.clear_sample(db, user, _perms(request), district_id, percent)
+
+
+@router.post("/bulk-clear")
+def bulk_clear(body: BulkClearIn, request: Request, db: Session = Depends(get_db), user: User = Depends(view)):
+    out = svc.bulk_clear(db, user, _perms(request), body.district_id, body.ids)
+    audit(db, user, "exit_checkout.bulk_clearance", "exit_checkout", None, {"district_id": body.district_id, "whole_district": body.ids is None, **out}, request)
+    db.commit()
+    return out
 
 
 @router.get("/officer-report", response_model=exit_officer_report.OfficerReport)

@@ -1,6 +1,8 @@
 """Field Exit Protocol check-outs: CRUD, workflow, listing, summaries, export."""
 
 import json
+import math
+import random
 from datetime import date, datetime, timezone
 
 from fastapi import HTTPException
@@ -454,6 +456,53 @@ def clearance(db: Session, user: User, perms: set[str], checkout_id: int, body: 
     db.commit()
     db.refresh(r)
     return r
+
+
+def may_bulk_clear(user: User, perms: set[str]) -> bool:
+    return "exit_checkouts.clear" in perms and user.role in (Role.NATIONAL_DQM, Role.ADMIN)
+
+
+def _to_clear(db: Session, user: User, perms: set[str], district_id: int) -> tuple[list[ExitCheckout], int]:
+    """The check-outs of a district that carry all four signatures and no decision yet, and how many more are on
+    hold (a No in the checklist): those are decided one by one, never in bulk."""
+    if not may_bulk_clear(user, perms):
+        raise HTTPException(403, "Bulk clearance is for the National Data Quality Manager")
+    districts, _, _ = _geo(db)
+    if district_id not in districts:
+        raise HTTPException(404, "District not found")
+    q = _scoped_query(db, user, districts, district_id, None).where(ExitCheckout.deleted_at.is_(None), ExitCheckout.status == CheckoutStatus.NATIONAL_SIGNED, ExitCheckout.decision.is_(None))
+    rows = list(db.execute(q.order_by(ExitCheckout.id)).scalars())
+    ready = [r for r in rows if exit_staff.payment(r) == exit_staff.QUALIFIED]
+    return ready, len(rows) - len(ready)
+
+
+def clear_sample(db: Session, user: User, perms: set[str], district_id: int, percent: int) -> dict:
+    """A random sample of the district's check-outs ready for clearance, for the National DQM to read first."""
+    ready, held = _to_clear(db, user, perms, district_id)
+    _, _, teams = _geo(db)
+    picked = sorted(random.sample(ready, min(len(ready), max(1, math.ceil(len(ready) * percent / 100)))), key=lambda r: r.id) if ready else []
+    people = exit_staff.covered(db, ready)
+    return {
+        "ready": len(ready), "on_hold": held, "staff": sum(len([p for p in people[r.id] if not p.get("returned_to")]) for r in ready),
+        "sample": [{"id": r.id, "staff_name": r.staff_name, "role": r.role.value, "team": f"{t.code} {t.name}" if (t := teams.get(r.team_id)) else None,
+                    "staff": len([p for p in people[r.id] if not p.get("returned_to")]), "approved_at": r.approved_at} for r in picked],
+    }
+
+
+def bulk_clear(db: Session, user: User, perms: set[str], district_id: int, ids: list[int] | None) -> dict:
+    """Cleared for final payment: the listed check-outs of the district, or all that are ready when none is listed."""
+    ready, held = _to_clear(db, user, perms, district_id)
+    chosen = [r for r in ready if ids is None or r.id in set(ids)]
+    now = _now()
+    for r in chosen:
+        r.decision = ClearanceDecision.CLEARED_PAYMENT
+        r.outstanding_issues = r.deadline = None
+        r.decided_name = f"{user.full_name}, {user.designation or 'National Data Quality Manager'}"
+        r.decided_by = user.id
+        r.decided_at = now
+        r.status = CheckoutStatus.CLEARED
+    db.commit()
+    return {"cleared": len(chosen), "ids": [r.id for r in chosen], "skipped": (len(ids) - len(chosen)) if ids is not None else 0, "on_hold": held}
 
 
 def delete(db: Session, user: User, perms: set[str], checkout_id: int, reason: str) -> ExitCheckout:

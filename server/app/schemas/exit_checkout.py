@@ -248,6 +248,11 @@ class StaffReport(BaseModel):
     officer: str | None = None  # the officer whose certifications are listed
 
 
+class BulkClearIn(BaseModel):
+    district_id: int
+    ids: list[int] | None = None  # none = every check-out of the district that is ready
+
+
 class DeleteIn(BaseModel):
     reason: str
 
