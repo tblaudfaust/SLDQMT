@@ -168,18 +168,18 @@ def test_listing_and_summaries(client, users, chain):  # noqa: F811
     assert len(client.get("/api/v1/exit-checkouts", params={"search": "sorie"}, headers=users["national"]).json()) == 1
 
     d = client.get("/api/v1/exit-checkouts/summary", params={"level": "district"}, headers=users["wau"]).json()
-    assert d["title"] == "Western Area Urban" and d["totals"]["total"] == 2 and d["totals"]["supervisors"] == 1
+    assert d["title"] == "Western Area Urban" and d["totals"]["total"] == 1 and d["totals"]["supervisors"] == 0  # a draft is not a check-out yet
     assert d["totals"]["cleared"] == 1 and d["totals"]["cleared_payment"] == 1 and d["totals"]["draft"] == 1
-    assert d["totals"]["checklist_no"][2] == 1 and d["totals"]["checklist_no"][8] == 1 and d["totals"]["items_missing"][2] == 2 and len(d["totals"]["items_missing"]) == 4
+    assert not any(d["totals"]["checklist_no"]) and d["totals"]["items_missing"][2] == 1 and len(d["totals"]["items_missing"]) == 4
     assert d["expected_staff"] == 3  # 1 supervisor + 2 enumerators in the WAU roster
 
     g = client.get("/api/v1/exit-checkouts/summary", params={"level": "region"}, headers=users["regional"]).json()
-    assert {r["label"]: r["total"] for r in g["rows"]} == {"Western Area Urban": 2, "Western Area Rural": 1}
-    assert g["totals"]["total"] == 3 and g["expected_staff"] == 5
+    assert {r["label"]: r["total"] for r in g["rows"]} == {"Western Area Urban": 1, "Western Area Rural": 0}
+    assert g["totals"]["total"] == 1 and g["totals"]["draft"] == 2 and g["expected_staff"] == 5
 
     assert client.get("/api/v1/exit-checkouts/summary", params={"level": "national"}, headers=users["regional"]).status_code == 403
     n = client.get("/api/v1/exit-checkouts/summary", params={"level": "national"}, headers=users["national"]).json()
-    assert n["unit_label"] == "Region" and n["rows"][0]["label"] == "Western" and n["rows"][0]["total"] == 3
+    assert n["unit_label"] == "Region" and n["rows"][0]["label"] == "Western" and n["rows"][0]["total"] == 1
     assert [x["label"] for x in n["districts"]] == ["Western Area Rural", "Western Area Urban"]
     for fmt in ("pdf", "xlsx"):
         assert client.get("/api/v1/exit-checkouts/summary/export", params={"level": "national", "format": fmt}, headers=users["national"]).status_code == 200

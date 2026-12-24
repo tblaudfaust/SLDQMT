@@ -112,7 +112,7 @@ def test_sas_and_checkouts_follow_the_chiefdom(client, staff):
     assert seen == {"z1": {typed}, "z2": {cid}, "lead": {cid, typed}, "zbt": set()}
     assert client.get(f"/api/v1/exit-checkouts/{cid}", headers=staff["z1"]).status_code == 404
     s = client.get("/api/v1/exit-checkouts/summary?level=district", headers=staff["z1"]).json()
-    assert s["totals"]["total"] == 1 and s["expected_staff"] == 2
+    assert s["totals"]["draft"] == 1 and s["totals"]["total"] == 0 and s["expected_staff"] == 2  # only their own draft
 
 
 def test_import_refuses_rows_that_would_open_too_much(client, admin, staff):

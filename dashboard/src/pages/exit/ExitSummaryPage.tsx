@@ -154,10 +154,10 @@ export default function ExitSummaryPage() {
 
           {multi && (
             <Card title={`${d.unit_label}s at a glance`} className="mb-4">
-              <p className="-mt-2 mb-3 text-xs text-slate-500">Click a row to drill down. Decisions are shown as payment · redeployment · conditional · not cleared.</p>
+              <p className="-mt-2 mb-3 text-xs text-slate-500">Field staff, not forms. Click a row to drill down. Decisions are shown as payment · redeployment · conditional · not cleared.</p>
               <div className="overflow-x-auto">
                 <table className="table">
-                  <thead><tr><th>{d.unit_label}</th><th>Checked out</th><th>Supervisors</th><th>Enumerators</th><th>Awaiting</th><th>Decisions</th><th>Checklist failures</th><th>Items not returned</th><th>Past deadline</th></tr></thead>
+                  <thead><tr><th>{d.unit_label}</th><th>Checked out</th><th>Supervisors</th><th>Enumerators</th><th>Awaiting decision</th><th>Decisions</th><th>Checklist failures</th><th>Items not returned</th><th>Past deadline</th><th>Draft forms</th></tr></thead>
                   <tbody>
                     {unitRows.map((r) => (
                       <tr key={r.key} className="cursor-pointer hover:bg-slate-50" onClick={() => nav(level === "national" ? `/dqm/exit/summary/region?region_id=${r.key}` : `/dqm/exit/summary/district?district_id=${r.key}`)}>
@@ -169,10 +169,11 @@ export default function ExitSummaryPage() {
                         <td className={clsx("tabular-nums", r.checklist_no.some(Boolean) && "text-red-700")}>{r.checklist_no.reduce((a, b) => a + b, 0)}</td>
                         <td className={clsx("tabular-nums", r.items_missing.some(Boolean) && "text-amber-800")}>{r.items_missing.reduce((a, b) => a + b, 0)}</td>
                         <td className={clsx("tabular-nums", r.overdue_conditions && "font-semibold text-red-700")}>{r.overdue_conditions}</td>
+                        <td className="tabular-nums text-slate-500">{r.draft}</td>
                       </tr>
                     ))}
-                    {level === "national" && d.districts.length > 0 && (
-                      <tr className="bg-slate-100 font-semibold"><td>Total</td><td>{d.totals.cleared} / {d.totals.total}</td><td>{d.totals.supervisors}</td><td>{d.totals.enumerators}</td><td>{d.totals.submitted + d.totals.national_signed}</td><td><DecisionBar r={d.totals} /></td><td>{d.totals.checklist_no.reduce((a, b) => a + b, 0)}</td><td>{d.totals.items_missing.reduce((a, b) => a + b, 0)}</td><td>{d.totals.overdue_conditions}</td></tr>
+                    {unitRows.length > 1 && (
+                      <tr className="bg-slate-100 font-semibold"><td>Total</td><td>{d.totals.cleared} / {d.totals.total} cleared</td><td>{d.totals.supervisors}</td><td>{d.totals.enumerators}</td><td>{d.totals.submitted + d.totals.national_signed}</td><td><DecisionBar r={d.totals} /></td><td>{d.totals.checklist_no.reduce((a, b) => a + b, 0)}</td><td>{d.totals.items_missing.reduce((a, b) => a + b, 0)}</td><td>{d.totals.overdue_conditions}</td><td>{d.totals.draft}</td></tr>
                     )}
                   </tbody>
                 </table>

@@ -718,17 +718,27 @@ def _zero(key: int, label: str) -> ExitSummaryRow:
     return ExitSummaryRow(key=key, label=label, total=0, enumerators=0, supervisors=0, draft=0, submitted=0, national_signed=0, cleared=0, cleared_payment=0, cleared_redeployment=0, conditional=0, not_cleared=0, checklist_no=[0] * 12, items_missing=[0] * len(ITEMS), overdue_conditions=0)
 
 
-def _add(row: ExitSummaryRow, r: ExitCheckout, today: date) -> None:
-    row.total += 1
-    if r.role == StaffRole.ENUMERATOR:
-        row.enumerators += 1
-    else:
-        row.supervisors += 1
-    setattr(row, r.status.value.lower(), getattr(row, r.status.value.lower()) + 1)
+def _add(row: ExitSummaryRow, r: ExitCheckout, people: list[dict], today: date) -> None:
+    """Counts field staff, not forms: a supervisor's check-out stands for the whole team. A draft is not a check-out
+    yet (its boxes may still be unticked), so it is only counted as a draft."""
+    if r.status == CheckoutStatus.DRAFT:
+        row.draft += 1
+        return
+    n = len(people)
+    lead = sum(1 for p in people if p["role"] == StaffRole.SUPERVISOR.value)
+    row.total += n
+    row.supervisors += lead
+    row.enumerators += n - lead
     if r.decision:
-        setattr(row, r.decision.value.lower(), getattr(row, r.decision.value.lower()) + 1)
-        if r.decision in (ClearanceDecision.CONDITIONAL, ClearanceDecision.NOT_CLEARED) and r.deadline and r.deadline < today:
-            row.overdue_conditions += 1
+        setattr(row, r.decision.value.lower(), getattr(row, r.decision.value.lower()) + n)
+        if r.decision in (ClearanceDecision.CLEARED_PAYMENT, ClearanceDecision.CLEARED_REDEPLOYMENT):
+            row.cleared += n
+        elif r.deadline and r.deadline < today:
+            row.overdue_conditions += n
+    elif r.status == CheckoutStatus.SUBMITTED:
+        row.submitted += n
+    else:
+        row.national_signed += n
     for c in _loads(r.checklist, ChecklistRow):
         if c.answer == "NO" and 1 <= c.n <= 12:
             row.checklist_no[c.n - 1] += 1
@@ -798,14 +808,26 @@ def summary(db: Session, user: User, level: str, district_id: int | None, region
     visible = _visible(db, user)
     if visible is not None:
         cq = cq.where(visible)
-    for r in db.execute(cq).scalars():
-        d = districts.get(r.district_id)
-        if d is None:
-            continue
+    found = [r for r in db.execute(cq).scalars() if r.district_id in districts]
+    # the newest approval first: somebody on two approved check-outs is counted once, as in the payment report
+    found.sort(key=lambda r: (r.approved_at.timestamp() if r.approved_at else 0, r.id), reverse=True)
+    covered = exit_staff.covered(db, [r for r in found if r.status != CheckoutStatus.DRAFT])
+    seen: set[str] = set()
+    for r in found:
+        d = districts[r.district_id]
+        people = []
+        for p in covered.get(r.id, []):
+            if p.get("returned_to"):  # on a check-out of their own
+                continue
+            if r.status in APPROVED and p["login_id"]:
+                if p["login_id"] in seen:
+                    continue
+                seen.add(p["login_id"])
+            people.append(p)
         key = unit_of(d)
         if key in rows:
-            _add(rows[key], r, today)
-        _add(per_district[r.district_id], r, today)
+            _add(rows[key], r, people, today)
+        _add(per_district[r.district_id], r, people, today)
         if r.team_id and r.role == StaffRole.SUPERVISOR and r.split_from is None:
             state = exit_staff.payment(r)
             if state == exit_staff.QUALIFIED:
@@ -896,7 +918,7 @@ def export_checkout(db: Session, user: User, checkout_id: int) -> report_service
 
 
 def export_summary(s: ExitSummary) -> report_service.Report:
-    headers = ["Unit", "Total", "Enumerators", "Supervisors", "Draft", "In certification", "Approved", "Cleared", "Payment", "Redeployment", "Conditional", "Not cleared", "Overdue conditions"] + [f"No: {i + 1}" for i in range(12)] + [f"Missing: {t}" for t in s.item_labels]
+    headers = ["Unit", "Staff checked out", "Enumerators", "Supervisors", "Draft forms", "In certification", "Approved, awaiting decision", "Cleared", "Cleared: payment", "Cleared: redeployment", "Conditional", "Not cleared", "Past deadline"] + [f"No: {i + 1}" for i in range(12)] + [f"Missing: {t}" for t in s.item_labels]
     def row(x: ExitSummaryRow):
         return [x.label, x.total, x.enumerators, x.supervisors, x.draft, x.submitted, x.national_signed, x.cleared, x.cleared_payment, x.cleared_redeployment, x.conditional, x.not_cleared, x.overdue_conditions] + x.checklist_no + x.items_missing
     title = "Field Exit Protocol - National summary" if s.level == "national" else f"Field Exit Protocol - {s.title} summary"

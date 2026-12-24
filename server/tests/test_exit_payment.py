@@ -342,6 +342,11 @@ def test_summary_counts_staff_and_complete_teams(client, admin, chain, users):  
     assert (t["staff_qualified"], t["staff_in_certification"], t["staff_owing"], t["teams_complete"], t["teams_in_certification"]) == (3, 0, 1, 1, 0) and t["teams"] >= 1
     s = client.get("/api/v1/exit-checkouts/summary", params={"level": "national"}, headers=chain["national"]).json()
     assert sum(x["staff_qualified"] for x in s["payment"]) == 3 and [x["teams_complete"] for x in s["payment"] if x["staff_qualified"]] == [1]
+    # the regions table counts the same people: one form, three field staff
+    assert (s["totals"]["total"], s["totals"]["supervisors"], s["totals"]["enumerators"], s["totals"]["national_signed"], s["totals"]["cleared"]) == (3, 1, 2, 3, 0)
+    client.post(f"/api/v1/exit-checkouts/{cid}/clearance", json={"decision": "NOT_CLEARED", "outstanding_issues": "tablet"}, headers=chain["national"])
+    s = client.get("/api/v1/exit-checkouts/summary", params={"level": "national"}, headers=chain["national"]).json()["totals"]
+    assert (s["total"], s["not_cleared"], s["cleared"], s["national_signed"]) == (3, 3, 0, 0)  # a refusal is not "cleared"
     assert client.get("/api/v1/exit-checkouts/summary/export", params={"level": "national"}, headers=chain["national"]).status_code == 200
 
 
